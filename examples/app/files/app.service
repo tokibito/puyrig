@@ -1,0 +1,11 @@
+[Unit]
+Description=A small web server
+
+[Service]
+User=app
+EnvironmentFile=/etc/app.env
+ExecStart=/bin/busybox httpd -f -p 127.0.0.1:${PORT} -h /srv/app/www
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

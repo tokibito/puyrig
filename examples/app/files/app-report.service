@@ -1,0 +1,6 @@
+[Unit]
+Description=Writes down how the web server is
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c "systemctl status app > /run/app-report"

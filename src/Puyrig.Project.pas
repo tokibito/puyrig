@@ -7,6 +7,7 @@ uses
   Puy.Toml,
   Puyrig.Fields,
   Puyrig.Platform,
+  Puyrig.Secrets,
   Puyrig.Steps;
 
 const
@@ -44,12 +45,14 @@ type
     FRoles: TArray<TRole>;
     FHosts: TArray<THost>;
     FProblems: TProblems;
+    FSecrets: TSecrets;
     FDirectory: string;
     function LoadSource(const Name: string): TSource;
     function ReadVariables(const Source: TSource; const Path: TArray<string>): TTomlTable;
     function ReadSteps(const Source: TSource): TArray<TRawStep>;
     procedure ReadHosts(const Source: TSource; MayAdd: Boolean);
     procedure RefuseOthers(const Source: TSource; const Allowed: TArray<string>);
+    procedure ReadSecrets(const Source: TSource);
     procedure ReadMain;
     procedure ReadLocal;
     procedure ReadRoles;
@@ -80,6 +83,7 @@ type
     property Hosts: TArray<THost> read FHosts;
     property Steps: TArray<TRawStep> read FSteps;
     property Directory: string read FDirectory;
+    property Secrets: TSecrets read FSecrets;
   private
     FGiven: TTomlTable;
   end;
@@ -87,15 +91,37 @@ type
 implementation
 
 uses
+  Puyrig.Accounts,
+  Puyrig.Apt,
   Puyrig.Commands,
   Puyrig.Common,
+  Puyrig.Download,
   Puyrig.Files,
+  Puyrig.Regional,
+  Puyrig.Services,
   System.IOUtils,
   System.RegularExpressions,
   System.SysUtils;
 
 const
-  Kinds: TArray<string> = ['file', 'block', 'directory', 'link', 'command', 'shell'];
+  Kinds: TArray<string> = [
+    'file',
+    'block',
+    'directory',
+    'link',
+    'download',
+    'apt',
+    'deb',
+    'apt_repository',
+    'ppa',
+    'service',
+    'user',
+    'group',
+    'timezone',
+    'locale',
+    'command',
+    'shell'
+  ];
   RolesDirectory = 'roles';
 
 type
@@ -106,6 +132,7 @@ type
     function FindGroup(const Name: string; out Id: Int64): Boolean;
     function HomeOf(const User: string): string;
     function LockPath: string;
+    function StateDirectory: string;
   end;
 
 function TNoPlatform.Facts: TFacts;
@@ -135,6 +162,11 @@ begin
   raise EInvalidOperation.Create('there is no target');
 end;
 
+function TNoPlatform.StateDirectory: string;
+begin
+  raise EInvalidOperation.Create('there is no target');
+end;
+
 function NewStep(const Kind: string): TStep;
 begin
   case Kind of
@@ -142,6 +174,15 @@ begin
     'block': Result := TBlockStep.Create;
     'directory': Result := TDirectoryStep.Create;
     'link': Result := TLinkStep.Create;
+    'download': Result := TDownloadStep.Create;
+    'apt': Result := TAptStep.Create;
+    'deb': Result := TDebStep.Create;
+    'apt_repository', 'ppa': Result := TRepositoryStep.Create;
+    'service': Result := TServiceStep.Create;
+    'user': Result := TUserStep.Create;
+    'group': Result := TGroupStep.Create;
+    'timezone': Result := TTimezoneStep.Create;
+    'locale': Result := TLocaleStep.Create;
     'command', 'shell': Result := TCommandStep.Create;
   else
     raise EArgumentException.Create(Kind);
@@ -152,6 +193,7 @@ constructor TProject.Create(const Directory: string);
 begin
   FDirectory := TPath.GetFullPath(Directory);
   FProblems := TProblems.Create;
+  FSecrets := TSecrets.Create(FDirectory);
   FVariables := TTomlTable.Create;
   FGiven := TTomlTable.Create;
   if not TFile.Exists(TPath.Combine(FDirectory, MainFile)) then
@@ -348,14 +390,76 @@ begin
   end;
 end;
 
+procedure TProject.ReadSecrets(const Source: TSource);
+begin
+  var Value: TTomlValue;
+  if not Source.Root.TryGetValue('secrets', Value) then
+    Exit;
+  if Value.Kind <> TTomlKind.tkTable then
+  begin
+    FProblems.Add(Source.Name, Source.Lines.Find(['secrets']), 'write the secrets below [secrets]');
+    Exit;
+  end;
+  for var Pair in Value.AsTable do
+  begin
+    var Path: TArray<string> := ['secrets', Pair.Key];
+    if Pair.Value.Kind <> TTomlKind.tkTable then
+    begin
+      FProblems.Add(
+        Source.Name,
+        Source.Lines.Find(Path),
+        '`' + Pair.Key +
+            '`: say where the secret comes from, such as { env = "NAME" }; it has no place in ' +
+            'this file itself'
+      );
+      Continue;
+    end;
+    var Fields := TFields.Create(
+      Pair.Value.AsTable,
+      Source,
+      Path,
+      TScope.Create(UnknownFacts),
+      FProblems
+    );
+    var Secret := Default(TSecret);
+    Secret.Name := Pair.Key;
+    var Count := 0;
+    for var Key in ['env', 'file', 'command'] do
+      if Fields.Has(Key) then
+        Inc(Count);
+    if Count <> 1 then
+      Fields.Wrong('', '`' + Pair.Key + '`: write one of `env`, `file` and `command`')
+    else if Fields.Has('env') then
+    begin
+      Secret.Source := TSecretSource.Environment;
+      Secret.Place := Fields.Needed('env');
+    end
+    else if Fields.Has('file') then
+    begin
+      Secret.Source := TSecretSource.File_;
+      Secret.Place := Fields.Needed('file');
+    end
+    else
+    begin
+      Secret.Source := TSecretSource.Command;
+      Secret.Arguments := Fields.Texts('command');
+      if (Length(Secret.Arguments) = 0) or (Secret.Arguments[0] = '') then
+        Fields.Wrong('command', 'write the program and its arguments, such as ["pass", "NAME"]');
+    end;
+    Fields.Finish;
+    FSecrets.Add(Secret);
+  end;
+end;
+
 procedure TProject.ReadMain;
 begin
   var Source := LoadSource(MainFile);
   if Source = nil then
     Exit;
-  RefuseOthers(Source, ['vars', 'hosts', 'step']);
+  RefuseOthers(Source, ['vars', 'hosts', 'secrets', 'step']);
   FVariables := ReadVariables(Source, ['vars']);
   FSteps := ReadSteps(Source);
+  ReadSecrets(Source);
   ReadHosts(Source, True);
 end;
 
@@ -366,7 +470,8 @@ begin
   var Source := LoadSource(LocalFile);
   if Source = nil then
     Exit;
-  RefuseOthers(Source, ['vars', 'hosts']);
+  RefuseOthers(Source, ['vars', 'hosts', 'secrets']);
+  ReadSecrets(Source);
   for var Pair in ReadVariables(Source, ['vars']) do
     FVariables[Pair.Key] := Pair.Value;
   ReadHosts(Source, True);
@@ -459,7 +564,8 @@ begin
 
   var Kind := '';
   for var Name in Kinds do
-    if Table.ContainsKey(Name) then
+    // For the steps of files, `group` is who may use them
+    if Table.ContainsKey(Name) and ((Name <> 'group') or (Kind = '')) then
     begin
       if Kind <> '' then
       begin
@@ -546,7 +652,9 @@ function TProject.StepsFor(
 ): TArray<TStep>;
 begin
   Result := nil;
-  var Shared := TScope.Create(Target.Platform.Facts)
+  var Base := TScope.Create(Target.Platform.Facts);
+  Base.Secrets := FSecrets.Names;
+  var Shared := Base
       .With_(FVariables)
       .With_(HostVariables)
       .With_(FGiven);
@@ -557,7 +665,7 @@ begin
     var Role := FindRole(Name);
     if Role = nil then
       Continue;
-    var Scope := TScope.Create(Target.Platform.Facts)
+    var Scope := Base
         .With_(Role.Variables)
         .With_(Shared.Variables);
     for var Raw in Role.Steps do

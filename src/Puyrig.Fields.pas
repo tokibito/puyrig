@@ -36,6 +36,8 @@ type
     Variables: TTomlTable;
     // The value of `each`, or nil
     Item: TTomlValue;
+    // The names of all there are
+    Secrets: TArray<string>;
     constructor Create(const AFacts: TFacts);
     function With_(const More: TTomlTable): TScope;
     // Raises EPuyrig for a name that is not there. UsesFacts becomes True if the result depends on the
@@ -50,6 +52,8 @@ type
   TNamedText = record
     Name: string;
     Text: string;
+    // The name of a secret in place of the text, or empty
+    Secret: string;
   end;
 
   TFields = class(TRefObject)
@@ -64,6 +68,7 @@ type
     // Of the last value
     FIsWrong: Boolean;
     function Take(const Key: string; out Value: TTomlValue): Boolean;
+    function ReadSecret(const Path: TArray<string>; const Value: TTomlValue): TNamedText;
     function Convert(const Path: TArray<string>; const Value: TTomlValue): string;
   public
     constructor Create(
@@ -80,9 +85,13 @@ type
     function Needed(const Key: string): string;
     // An absolute path
     function PathText(const Key: string): string;
-    function Flag(const Key: string): Boolean;
+    function Flag(const Key: string; Default_: Boolean = False): Boolean;
     function Texts(const Key: string): TArray<string>;
     function NamedTexts(const Key: string): TArray<TNamedText>;
+    // A text, or a table such as { secret = "name" }
+    function SecretOrText(const Key: string): TNamedText;
+    // The tables of a list. Finish is up to the caller
+    function Tables(const Key: string): TArray<TFields>;
     function Raw(const Key: string): TTomlValue;
     // One of Allowed, the first of them when it is not there
     function Choice(const Key: string; const Allowed: TArray<string>): string;
@@ -152,6 +161,7 @@ function TScope.With_(const More: TTomlTable): TScope;
 begin
   Result := TScope.Create(Facts);
   Result.Item := Item;
+  Result.Secrets := Secrets;
   for var Pair in Variables do
     Result.Variables[Pair.Key] := Pair.Value;
   if More <> nil then
@@ -357,10 +367,10 @@ begin
   Result := Value;
 end;
 
-function TFields.Flag(const Key: string): Boolean;
+function TFields.Flag(const Key: string; Default_: Boolean = False): Boolean;
 begin
   var Value: TTomlValue;
-  Result := False;
+  Result := Default_;
   if not Take(Key, Value) then
     Exit;
   if Value.Kind = TTomlKind.tkBoolean then
@@ -401,11 +411,71 @@ begin
   end;
   for var Pair in Value.AsTable do
   begin
-    var Named := Default(TNamedText);
+    var Named := ReadSecret([Key, Pair.Key], Pair.Value);
     Named.Name := Pair.Key;
-    Named.Text := Convert([Key, Pair.Key], Pair.Value);
     Result := Result + [Named];
   end;
+end;
+
+function TFields.ReadSecret(
+  const Path: TArray<string>;
+  const Value: TTomlValue
+): TNamedText;
+begin
+  Result := Default(TNamedText);
+  var Name: TTomlValue;
+  if (Value.Kind <> TTomlKind.tkTable) or not Value.AsTable.TryGetValue('secret', Name) then
+  begin
+    Result.Text := Convert(Path, Value);
+    Exit;
+  end;
+  if Value.AsTable.Count > 1 then
+    Wrong(Path[0], 'a secret has nothing but its name: { secret = "name" }');
+  Result.Secret := Convert(Path + ['secret'], Name);
+  if (Result.Secret <> '') and not Contains(FScope.Secrets, Result.Secret) then
+    Wrong(
+      Path[0],
+      'there is no secret `' + Result.Secret + '`; add it below [secrets] in puyrig.toml'
+    );
+end;
+
+function TFields.SecretOrText(const Key: string): TNamedText;
+begin
+  var Value: TTomlValue;
+  if Take(Key, Value) then
+    Result := ReadSecret([Key], Value)
+  else
+    Result := Default(TNamedText);
+end;
+
+function TFields.Tables(const Key: string): TArray<TFields>;
+begin
+  Result := nil;
+  var Value: TTomlValue;
+  if not Take(Key, Value) then
+    Exit;
+  if Value.Kind = TTomlKind.tkArray then
+  begin
+    var Index := 0;
+    for var Item in Value.AsArray do
+    begin
+      if Item.Kind = TTomlKind.tkTable then
+        Result := Result +
+            [
+              TFields.Create(
+                Item.AsTable,
+                FSource,
+                FPath + [Key, Index.ToString],
+                FScope,
+                FProblems
+              )
+            ];
+      Inc(Index);
+    end;
+    if Length(Result) = Index then
+      Exit;
+  end;
+  Wrong(Key, 'expected a list of tables such as [{ NAME = "text" }]');
 end;
 
 function TFields.Choice(const Key: string; const Allowed: TArray<string>): string;

@@ -1,12 +1,12 @@
 # 最初の例: 開発環境
 
 普段使っている Vagrantfile（Ubuntu 22.04）に相当する環境を、Ubuntu 24.04 に作る設定。puyrig の**最初の合格条件**で、2 回目の実行が
-「変更なし」になれば合格とする。実装ができたら `examples/dev/` に置き、e2e でも使う。
+「変更なし」になれば合格とする。設定は [examples/dev](../examples/dev) にあり、`tests/e2e-dev.sh` が puyvisor の VM で動かす。
 
 これは使い方の 1 つで、puyrig の機能ではない。**ここに出てくるものは、[design.md](design.md) の汎用の項目だけで書く。**書けないものが
 見つかったら、この例のための項目を足すのではなく、汎用の項目に何が足りないかを考える。
 
-［確認］は 2026-12-31 に調べたか、使い捨てのコンテナで試したこと。設定全体はまだ動かしていない。
+［確認］は 2026-12-31 に調べたか、使い捨てのコンテナで試したこと。
 
 ## 対応
 
@@ -37,59 +37,3 @@
 
 uv では `uv python find` で入っているかがわかり、2 回目は何もしない［確認: uv 0.14.0 で 3.13］。サポートが終わった版（3.8〜3.10）は
 この例では外す。要る人は `each` に足せばよい。
-
-```toml
-[vars]
-login = "puyvisor"
-
-# uv
-[[step]]
-download = "/usr/local/bin/uv"
-url = "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-{{uv_arch}}-unknown-linux-gnu.tar.gz"
-sha256 = { amd64 = "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9", arm64 = "8c02faed8eca1fba99194a9ee56c4795ff78d894bb28559cc2898257d7a88fef" }
-extract = "uv-{{uv_arch}}-unknown-linux-gnu/uv"   # 書庫の中のこのファイル
-vars = { uv_arch = { amd64 = "x86_64", arm64 = "aarch64" } }
-mode = "0755"
-
-[[step]]
-shell = "uv python install {{item}}"
-unless = "uv python find --managed-python --no-python-downloads {{item}}"
-each = ["3.11", "3.12", "3.13", "3.14"]
-run_as = "{{login}}"
-
-# PPA を使うなら、上の 2 つの代わりに
-# [[step]]
-# ppa = "deadsnakes/ppa"
-#
-# [[step]]
-# apt = ["python3.13", "python3.13-dev", "python3.13-venv"]
-```
-
-## そのほかの例
-
-```toml
-[[step]]
-apt_repository = "docker"
-uris = ["https://download.docker.com/linux/ubuntu"]
-suites = ["{{codename}}"]
-components = ["stable"]
-key = "keys/docker.asc"        # 設定と一緒に置くファイル。URL と sha256 でもよい
-
-[[step]]
-apt = ["docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"]
-
-[[step]]
-user = "{{login}}"
-groups = ["docker"]
-
-[[step]]
-apt = ["mysql-server", "mysql-client"]
-debconf = [
-  { question = "mysql-server/root_password", type = "password", secret = "mysql_root" },
-  { question = "mysql-server/root_password_again", type = "password", secret = "mysql_root" },
-]
-
-[[step]]
-apt = ["google-cloud-cli-cloud-build-local"]
-when = { arch = "amd64" }
-```

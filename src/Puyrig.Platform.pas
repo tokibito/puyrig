@@ -28,6 +28,8 @@ type
     function HomeOf(const User: string): string;
     // Only one puyrig at a time may change this computer
     function LockPath: string;
+    // The directory for what puyrig keeps on the target
+    function StateDirectory: string;
   end;
 
 const

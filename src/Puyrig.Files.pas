@@ -84,8 +84,76 @@ type
     function Claim: string; override;
   end;
 
+  TWhat = (Nothing, AFile, ADirectory, ALink, Another);
+
+const
+  // 0644
+  PlainFile: TFilePermissions = [
+    TFilePermission.fpOwnerRead,
+    TFilePermission.fpOwnerWrite,
+    TFilePermission.fpGroupRead,
+    TFilePermission.fpOtherRead
+  ];
+  // To add to it for programs and directories: 0755
+  Executable: TFilePermissions = [
+    TFilePermission.fpOwnerExecute,
+    TFilePermission.fpGroupExecute,
+    TFilePermission.fpOtherExecute
+  ];
+  // 0600
+  OwnerOnly: TFilePermissions = [TFilePermission.fpOwnerRead, TFilePermission.fpOwnerWrite];
+
 function TryParseMode(const Text: string; out Mode: TFilePermissions): Boolean;
 function ModeText(const Mode: TFilePermissions): string;
+
+// `owner`, `group` and `mode`
+function ReadAccess(const Fields: TFields): TAccess;
+// For items that make no sense together with others that are there
+procedure RefuseKeys(const Fields: TFields; const Keys: TArray<string>; const Why: string);
+procedure CompareAccess(
+  const Path: string;
+  const Access: TAccess;
+  const Target: TTarget;
+  var Difference: TDifference
+);
+procedure SetAccess(const Path: string; const Access: TAccess; const Target: TTarget);
+
+// Path and all that is in it, only the owner and the group
+procedure SetOwnerOfAll(const Path: string; const Access: TAccess; const Target: TTarget);
+
+// Of a link itself, not of what it leads to
+function WhatIsAt(const Path: string): TWhat;
+// Raises unless a file is at Path, or nothing
+function IsFileAt(const Path: string): Boolean;
+
+// A name for a new file in the same directory, to be renamed to Path when it is complete
+function TemporaryNextTo(const Path: string): string;
+// In one step, so that nobody sees half of it, and nothing is left when it fails. What Access leaves out
+// is as before, or 0644 and the present user for a new file
+procedure ReplaceFile(
+  const Path: string;
+  const Content: TBytes;
+  const Access: TAccess;
+  const Target: TTarget
+);
+// The same for a complete file at Temporary, which has a name of TemporaryNextTo
+procedure PutInPlace(
+  const Temporary, Path: string;
+  const Access: TAccess;
+  const Target: TTarget
+);
+procedure ReplaceLink(const Path, LinkTarget: string);
+// With all that are missing above it, 0755
+procedure MakeDirectories(const Path: string);
+
+// What would change if Path had this content and access. Nothing if Path is so
+procedure CompareFile(
+  const Path: string;
+  const Content: TBytes;
+  const Access: TAccess;
+  const Target: TTarget;
+  var Difference: TDifference
+);
 
 implementation
 
@@ -114,18 +182,6 @@ const
     TFilePermission.fpSetGroupId,
     TFilePermission.fpSetUserId
   ];
-  Executable: TFilePermissions = [
-    TFilePermission.fpOwnerExecute,
-    TFilePermission.fpGroupExecute,
-    TFilePermission.fpOtherExecute
-  ];
-  PlainFile: TFilePermissions = [
-    TFilePermission.fpOwnerRead,
-    TFilePermission.fpOwnerWrite,
-    TFilePermission.fpGroupRead,
-    TFilePermission.fpOtherRead
-  ];
-  OwnerOnly: TFilePermissions = [TFilePermission.fpOwnerRead, TFilePermission.fpOwnerWrite];
   LongestShown = 256 * 1024;
 
 { Access }
@@ -169,7 +225,7 @@ begin
   end;
 end;
 
-procedure RefuseAccess(const Fields: TFields; const Keys: TArray<string>; const Why: string);
+procedure RefuseKeys(const Fields: TFields; const Keys: TArray<string>; const Why: string);
 begin
   for var Key in Keys do
     if Fields.Has(Key) then
@@ -217,6 +273,22 @@ begin
     );
 end;
 
+procedure SetOwnerOfAll(const Path: string; const Access: TAccess; const Target: TTarget);
+begin
+  var UserId, GroupId: Int64;
+  var Missing: string;
+  FindOwner(Access, Target.Platform, UserId, GroupId, Missing);
+  if Missing <> '' then
+    raise EPuyrig.Create(Missing);
+  for var Entry in [Path] + TDirectory.GetFileSystemEntries(Path, TSearchOption.soAllDirectories) do
+  begin
+    var Info := TFile.GetInfo(Entry, False);
+    TFile.SetOwner(Entry, UserId, GroupId, False);
+    if Info.Kind <> TFileKind.fkSymLink then
+      TFile.SetPermissions(Entry, Info.Permissions);
+  end;
+end;
+
 procedure SetAccess(const Path: string; const Access: TAccess; const Target: TTarget);
 begin
   var UserId, GroupId: Int64;
@@ -235,9 +307,6 @@ end;
 
 { Files }
 
-type
-  TWhat = (Nothing, AFile, ADirectory, ALink, Another);
-
 function WhatIsAt(const Path: string): TWhat;
 begin
   if not TFile.Exists(Path, False) and not TDirectory.Exists(Path, False) then
@@ -251,7 +320,6 @@ begin
   end;
 end;
 
-// Raises unless a file is at Path, or nothing
 function IsFileAt(const Path: string): Boolean;
 begin
   Result := False;
@@ -272,11 +340,8 @@ begin
   Result := TPath.Combine(TPath.GetDirectoryName(Path), '.puyrig-' + TCryptoRandom.Token(8));
 end;
 
-// In one step, so that nobody sees half of it, and nothing is left when it fails. What Access leaves out
-// is as before, or 0644 and the present user for a new file
-procedure ReplaceFile(
-  const Path: string;
-  const Content: TBytes;
+procedure PutInPlace(
+  const Temporary, Path: string;
   const Access: TAccess;
   const Target: TTarget
 );
@@ -295,6 +360,18 @@ begin
   else if not Full.HasMode then
     Full.Mode := PlainFile;
   Full.HasMode := True;
+  SetAccess(Temporary, Full, Target);
+  if not RenameFile(Temporary, Path) then
+    raise EPuyrig.Create('cannot write `' + Path + '`');
+end;
+
+procedure ReplaceFile(
+  const Path: string;
+  const Content: TBytes;
+  const Access: TAccess;
+  const Target: TTarget
+);
+begin
   if not TDirectory.Exists(TPath.GetDirectoryName(Path)) then
     raise EPuyrig.Create(
       'there is no directory `' + TPath.GetDirectoryName(Path) +
@@ -305,9 +382,7 @@ begin
     var Stream := TFile.CreateNew(Temporary, OwnerOnly);
     Stream.WriteBuffer(Content, Length(Content));
     Stream.Close;
-    SetAccess(Temporary, Full, Target);
-    if not RenameFile(Temporary, Path) then
-      raise EPuyrig.Create('cannot write `' + Path + '`');
+    PutInPlace(Temporary, Path, Access, Target);
   except
     if TFile.Exists(Temporary, False) then
       TFile.Delete(Temporary);
@@ -344,6 +419,40 @@ begin
     Result := '';
 end;
 
+procedure CompareFile(
+  const Path: string;
+  const Content: TBytes;
+  const Access: TAccess;
+  const Target: TTarget;
+  var Difference: TDifference
+);
+begin
+  if not IsFileAt(Path) then
+  begin
+    AddChange(Difference, Format('create it, %d bytes', [Length(Content)]));
+    if not Access.HasMode or MayShow(Access.Mode) then
+      Difference.Diff := ShowDiff(nil, Content);
+    Exit;
+  end;
+  var Info := TFile.GetInfo(Path);
+  // The size first, to spare reading a large file for nothing
+  var IsSame := Info.Size = Length(Content);
+  var Old: TBytes := nil;
+  if IsSame or (Info.Size <= LongestShown) then
+    Old := TFile.ReadAllBytes(Path);
+  if IsSame then
+    IsSame := KeyEquals(Old, Content);
+  if not IsSame then
+  begin
+    AddChange(Difference, 'change its contents');
+    if not MayShow(Info.Permissions) or (Access.HasMode and not MayShow(Access.Mode)) then
+      Difference.Diff := '(not shown: others may not read this file)'
+    else if Info.Size <= LongestShown then
+      Difference.Diff := ShowDiff(Old, Content);
+  end;
+  CompareAccess(Path, Access, Target, Difference);
+end;
+
 procedure TFileStep.Read(const Fields: TFields; const Target: TTarget);
 begin
   FPath := Fields.PathText('file');
@@ -351,7 +460,7 @@ begin
   Title := 'file ' + FPath;
   if FIsAbsent then
   begin
-    RefuseAccess(
+    RefuseKeys(
       Fields,
       ['source', 'content', 'template', 'owner', 'group', 'mode'],
       'not together with state = "absent"'
@@ -370,37 +479,10 @@ end;
 function TFileStep.Check(const Target: TTarget): TDifference;
 begin
   Result := Default(TDifference);
-  var Exists := IsFileAt(FPath);
-  if FIsAbsent then
-  begin
-    if Exists then
-      AddChange(Result, 'remove it');
-    Exit;
-  end;
-  if not Exists then
-  begin
-    AddChange(Result, Format('create it, %d bytes', [Length(FContent)]));
-    if not FAccess.HasMode or MayShow(FAccess.Mode) then
-      Result.Diff := ShowDiff(nil, FContent);
-    Exit;
-  end;
-  var Info := TFile.GetInfo(FPath);
-  // The size first, to spare reading a large file for nothing
-  var IsSame := Info.Size = Length(FContent);
-  var Old: TBytes := nil;
-  if IsSame or (Info.Size <= LongestShown) then
-    Old := TFile.ReadAllBytes(FPath);
-  if IsSame then
-    IsSame := KeyEquals(Old, FContent);
-  if not IsSame then
-  begin
-    AddChange(Result, 'change its contents');
-    if not MayShow(Info.Permissions) or (FAccess.HasMode and not MayShow(FAccess.Mode)) then
-      Result.Diff := '(not shown: others may not read this file)'
-    else if Info.Size <= LongestShown then
-      Result.Diff := ShowDiff(Old, FContent);
-  end;
-  CompareAccess(FPath, FAccess, Target, Result);
+  if not FIsAbsent then
+    CompareFile(FPath, FContent, FAccess, Target, Result)
+  else if IsFileAt(FPath) then
+    AddChange(Result, 'remove it');
 end;
 
 procedure TFileStep.Apply(const Target: TTarget);
@@ -426,7 +508,7 @@ begin
   FIsAbsent := Fields.Choice('state', ['present', 'absent']) = 'absent';
   if FIsAbsent then
   begin
-    RefuseAccess(Fields, ['source', 'content', 'template'], 'not together with state = "absent"');
+    RefuseKeys(Fields, ['source', 'content', 'template'], 'not together with state = "absent"');
     Exit;
   end;
   FContent := TEncoding.UTF8.GetString(ReadContent(Fields, Target));
@@ -528,7 +610,7 @@ begin
   if FIsAbsent then
   begin
     FIsRecursive := Fields.Flag('recursive');
-    RefuseAccess(
+    RefuseKeys(
       Fields,
       ['source', 'owner', 'group', 'mode'],
       'not together with state = "absent"'
@@ -759,7 +841,7 @@ begin
   Title := 'link ' + FPath;
   FIsAbsent := Fields.Choice('state', ['present', 'absent']) = 'absent';
   if FIsAbsent then
-    RefuseAccess(Fields, ['target'], 'not together with state = "absent"')
+    RefuseKeys(Fields, ['target'], 'not together with state = "absent"')
   else
     FTarget := Fields.Needed('target');
 end;

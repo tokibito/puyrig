@@ -6,6 +6,8 @@ interface
 uses
   Puyrig.Fields,
   Puyrig.Platform,
+  Puyrig.Secrets,
+  Puyrig.State,
   System.SysUtils;
 
 type
@@ -22,6 +24,10 @@ type
   public
     Platform: IPlatform;
     ProjectDirectory: string;
+    Secrets: TSecrets;
+    State: TState;
+    // The lists of packages are from this run
+    ListsAreFresh: Boolean;
     // The full path of a file of the project
     function FileOf(const Name: string): string;
   end;
@@ -52,6 +58,9 @@ procedure AddChange(var Difference: TDifference; const Text: string);
 // A file of the project: has to exist, and to lie inside. Empty if it is wrong, or if its name depends
 // on a target that is not known yet
 function ProjectFile(const Fields: TFields; const Key: string; const Target: TTarget): string;
+
+// The text of a file of the project with its variables filled in
+function ExpandFile(const Fields: TFields; const Name: string; const Data: TBytes): TBytes;
 
 // `content`, or the file at `source`, with the variables filled in for `template = true`
 function ReadContent(const Fields: TFields; const Target: TTarget): TBytes;

@@ -33,6 +33,7 @@ function RunSteps(
 implementation
 
 uses
+  Puy.Tasks,
   Puyrig.Common;
 
 function Indented(const Text: string): string;
@@ -74,6 +75,31 @@ begin
       Print(PlainText(Indented(Detail)));
 end;
 
+// Says so when a step takes long, such as a large package
+procedure ApplyAloud(const Step: TStep; const Target: TTarget; const Print: TProc<string>);
+begin
+  TTask.Group(
+    procedure(Group: TTaskGroup)
+    begin
+      var Watch := Group.Future(
+        procedure
+        begin
+          var Seconds := 5;
+          Sleep(5000);
+          while True do
+          begin
+            PrintStep(Print, 'running', Step, [Format('for %d seconds', [Seconds])]);
+            Sleep(60000);
+            Inc(Seconds, 60);
+          end;
+        end
+      );
+      Step.Apply(Target);
+      Watch.Cancel;
+    end
+  );
+end;
+
 // A step that a later one has undone would have changes again each time
 procedure FindUndone(
   const Steps: TArray<TStep>;
@@ -108,6 +134,12 @@ function RunSteps(
   const Print: TProc<string>
 ): TSummary;
 begin
+  var Show: TProc<string> := procedure(Line: string)
+  begin
+    if Target.Secrets <> nil then
+      Line := Target.Secrets.Hide(Line);
+    Print(Line);
+  end;
   Result := Default(TSummary);
   for var Step in Steps do
   begin
@@ -117,16 +149,16 @@ begin
       if Length(Difference.Changes) = 0 then
       begin
         Inc(Result.Unchanged);
-        PrintStep(Print, 'ok', Step, nil);
+        PrintStep(Show, 'ok', Step, nil);
         Continue;
       end;
       if Mode = TMode.Plan then
       begin
         Inc(Result.Changed);
-        PrintStep(Print, 'to change', Step, Difference.Changes + [Difference.Diff]);
+        PrintStep(Show, 'to change', Step, Difference.Changes + [Difference.Diff]);
         Continue;
       end;
-      Step.Apply(Target);
+      ApplyAloud(Step, Target, Show);
       if not Step.Always then
       begin
         var Rest := Step.Check(Target);
@@ -136,7 +168,7 @@ begin
           );
       end;
       Inc(Result.Changed);
-      PrintStep(Print, 'changed', Step, Difference.Changes + [Difference.Diff]);
+      PrintStep(Show, 'changed', Step, Difference.Changes + [Difference.Diff]);
     except
       // Of puyrig, of files and of programs that cannot start. Others are mistakes in puyrig, or
       // Ctrl+C
@@ -148,7 +180,7 @@ begin
         begin
           Inc(Result.Open);
           PrintStep(
-            Print,
+            Show,
             'unknown',
             Step,
             ['it depends on the changes above; as it is now: ' + E.Message]
@@ -156,13 +188,13 @@ begin
           Continue;
         end;
         Result.Failed := True;
-        PrintStep(Print, 'FAILED', Step, Difference.Changes + [E.Message]);
+        PrintStep(Show, 'FAILED', Step, Difference.Changes + [E.Message]);
         Exit;
       end;
     end;
   end;
   if (Mode = TMode.Apply) and (Result.Changed > 0) then
-    FindUndone(Steps, Target, Print, Result);
+    FindUndone(Steps, Target, Show, Result);
 end;
 
 end.

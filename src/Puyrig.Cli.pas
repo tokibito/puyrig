@@ -20,7 +20,9 @@ uses
   Puyrig.Host,
   Puyrig.Project,
   Puyrig.Runner,
+  Puyrig.State,
   Puyrig.Steps,
+  System.IOUtils,
   System.SysUtils;
 
 type
@@ -188,6 +190,8 @@ begin
   var Target := TTarget.Create;
   Target.Platform := LocalPlatform;
   Target.ProjectDirectory := Project.Directory;
+  Target.Secrets := Project.Secrets;
+  Target.State := TState.Create(TPath.Combine(Target.Platform.StateDirectory, 'state.json'));
   var Problems := TProblems.Create;
   var Steps := Project.StepsFor(Options.Role, nil, Target, Problems);
   RefuseProblems(Problems);

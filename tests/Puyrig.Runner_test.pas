@@ -6,16 +6,24 @@ implementation
 
 uses
   Puy.Crypto,
+  Puy.Net.HttpServer,
+  Puy.Net.Sockets,
   Puy.OS,
+  Puy.Tar,
+  Puy.Tasks,
   Puy.Testing,
   Puyrig.Common,
   Puyrig.Fields,
   Puyrig.Linux,
   Puyrig.Project,
   Puyrig.Runner,
+  Puyrig.State,
   Puyrig.Steps,
+  System.Classes,
+  System.Hash,
   System.IOUtils,
-  System.SysUtils;
+  System.SysUtils,
+  System.ZLib;
 
 type
   // A project and an empty directory to set up. Both are deleted at the end of the test
@@ -32,6 +40,13 @@ type
     // Runs it twice, and the second time nothing may change
     procedure Settles(const Text: string; Changes: Integer);
   end;
+
+function HashOf(const Data: TBytes): string;
+begin
+  var Digest := THashSHA2.Create;
+  Digest.Update(Data, Length(Data));
+  Result := Digest.HashAsString;
+end;
 
 constructor TWork.Create;
 begin
@@ -68,6 +83,8 @@ begin
   var Target := TTarget.Create;
   Target.Platform := TLinux.Create;
   Target.ProjectDirectory := Path;
+  Target.Secrets := Project.Secrets;
+  Target.State := TState.Create(TPath.Combine(Path, 'state/state.json'));
   Log := '';
   var Lines := '';
   Result := RunSteps(
@@ -252,6 +269,115 @@ begin
   // Each time
   for var I := 1 to 2 do
     Assert(Work.Run('[[step]]'#10'shell = "true"'#10'always = true').Changed = 1);
+end;
+
+[Test]
+procedure HidesSecrets;
+begin
+  var Work := TWork.Create;
+  Work.Write('secret.txt', 'pa55word'#10);
+  var Summary := Work.Run(
+    '''
+    [secrets]
+    a = { file = "secret.txt" }
+    b = { command = ["printf", "from-command"] }
+
+    [[step]]
+    shell = "cat; echo $P; cat > /dev/null; printf %s $P > OUT/a; echo it is $P; false"
+    stdin = { secret = "b" }
+    env = { P = { secret = "a" } }
+    creates = "OUT/a"
+    '''
+  );
+  Assert(Summary.Failed and (TFile.ReadAllText(Work.Out_('a')) = 'pa55word'));
+  Assert(Work.Log.Contains('it is ***') and not Work.Log.Contains('pa55word'), Work.Log);
+  Assert(not Work.Log.Contains('from-command'), Work.Log);
+end;
+
+function Pack(const Names: TArray<string>; const Text: string): TBytes;
+begin
+  var Stream := TMemoryStream.Create;
+  var Zip := TZCompressionStream.Create(Stream, TZCompressionLevel.zcDefault, 31);
+  var Writer := TTarWriter.Create(Zip);
+  for var Name in Names do
+    Writer.Add(TEncoding.UTF8.GetBytes(Text), Name);
+  Writer.Close;
+  Zip.Close;
+  SetLength(Result, Stream.Size);
+  Stream.Position := 0;
+  Stream.ReadBuffer(Result, Length(Result));
+end;
+
+[Test]
+procedure Downloads;
+begin
+  var Work := TWork.Create;
+  var Body: TBytes := TEncoding.UTF8.GetBytes('one');
+  var Requests := 0;
+  var Server := THttpServer.Create(
+    function(const Request: THttpServerRequest): THttpServerResponse
+    begin
+      Inc(Requests);
+      if Request.Path = '/none' then
+        Result := THttpServerResponse.Text('no', 404)
+      else
+        Result := THttpServerResponse.Bytes(Body, 'application/octet-stream');
+    end
+  );
+  Server.Listen(TIPEndPoint.Parse('127.0.0.1:0'));
+  var Serving := TTask.Detached(
+    procedure
+    begin
+      Server.Run;
+    end
+  );
+  try
+    var Url := Format('url = "http://127.0.0.1:%d/x"'#10, [Server.LocalEndPoints[0].Port]);
+    var Hash := 'sha256 = "' + HashOf(Body) + '"'#10;
+    var Step := '[[step]]'#10'download = "OUT/a"'#10 + Url;
+    Work.Settles(Step + Hash + 'mode = "0755"', 1);
+    Assert((TFile.ReadAllText(Work.Out_('a')) = 'one') and (Requests = 1));
+    // Only the mode: not again
+    Work.Settles(Step + Hash + 'mode = "0700"', 1);
+    Assert(Requests = 1);
+    // A new version comes with a new hash. With the wrong one the old file stays
+    Body := TEncoding.UTF8.GetBytes('two');
+    Assert(Work.Run(Step + 'sha256 = "' + StringOfChar('0', 64) + '"').Failed);
+    Assert(Work.Log.Contains('is not the one in the project'), Work.Log);
+    Assert(TFile.ReadAllText(Work.Out_('a')) = 'one');
+    Work.Settles(Step + 'sha256 = "' + HashOf(Body) + '"', 1);
+    Assert(TFile.ReadAllText(Work.Out_('a')) = 'two');
+    // Nothing is left of one that fails
+    var Missing := Step.Replace('/x"', '/none"').Replace('OUT/a', 'OUT/b') + 'unpinned = true';
+    Assert(Work.Run(Missing).Failed and Work.Log.Contains('404'), Work.Log);
+    Assert(Length(TDirectory.GetFiles(Work.Out_(''))) = 1);
+
+    Body := Pack(['./tool-1/bin/tool', 'tool-1/README'], 'v1');
+    var Member := '[[step]]'#10'download = "OUT/tool"'#10 + Url + 'extract = "tool-1/bin/tool"'#10;
+    Work.Settles(Member + 'sha256 = "' + HashOf(Body) + '"', 1);
+    Assert(TFile.ReadAllText(Work.Out_('tool')) = 'v1');
+    TFile.WriteAllText(Work.Out_('tool'), 'by hand');
+    Work.Settles(Member + 'sha256 = "' + HashOf(Body) + '"', 1);
+    Assert(TFile.ReadAllText(Work.Out_('tool')) = 'v1');
+    Assert(
+      Work.Run(
+        Member.Replace('bin/tool', 'nope').Replace('OUT/tool', 'OUT/t') + 'unpinned = true'
+      ).Failed
+    );
+    Assert(Work.Log.Contains('it starts with tool-1/bin/tool'), Work.Log);
+
+    var All := '[[step]]'#10'download = "OUT/all"'#10 + Url + 'unpack = true'#10'strip = "1"'#10;
+    Work.Settles(All + 'sha256 = "' + HashOf(Body) + '"', 1);
+    Assert(TFile.ReadAllText(Work.Out_('all/bin/tool')) = 'v1');
+    Body := Pack(['tool-2/bin/tool'], 'v2');
+    Work.Settles(All + 'sha256 = "' + HashOf(Body) + '"', 1);
+    Assert(TFile.ReadAllText(Work.Out_('all/bin/tool')) = 'v2');
+    Assert(not TFile.Exists(Work.Out_('all/README')));
+    Assert(Length(TDirectory.GetFileSystemEntries(Work.Out_(''))) = 3);
+  finally
+    Server.Shutdown;
+    Serving.Wait;
+  end;
 end;
 
 [Test]

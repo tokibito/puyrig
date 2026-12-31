@@ -46,9 +46,56 @@ jobs:
         if: matrix.os == 'ubuntu-24.04'
         run: |
           puy fmt --check
-          shellcheck tests/e2e.sh
+          shellcheck tests/*.sh
       - run: puy test
       - run: puy build puyrig
       - name: Set up containers
         if: runner.os == 'Linux'
         run: tests/e2e.sh
+
+  system:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        image: ['debian:12', 'debian:13', 'ubuntu:24.04']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      PUY_VERSION: 0.4.0
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Puy
+        shell: bash
+        run: |
+          curl -fsSL "https://github.com/puy-lang/puy/releases/download/v${PUY_VERSION}/install.sh" | sh
+          echo "$HOME/.puy/bin" >> "$GITHUB_PATH"
+      - run: tests/e2e-system.sh ${{ matrix.image }}
+
+  dev:
+    # A real virtual machine. The runner has KVM, but only root may use it
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PUY_VERSION: 0.4.0
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: tokibito/puyvisor
+          ref: a8a7f8b8512f2c522ff2a51ecca213b6593ed764
+          path: puyvisor
+      - name: Install Puy and QEMU
+        shell: bash
+        run: |
+          curl -fsSL "https://github.com/puy-lang/puy/releases/download/v${PUY_VERSION}/install.sh" | sh
+          echo "$HOME/.puy/bin" >> "$GITHUB_PATH"
+          sudo apt-get update -q
+          sudo apt-get install -yq qemu-system-x86 qemu-utils
+          sudo chmod 666 /dev/kvm
+      - name: Build puyvisor
+        run: |
+          cd puyvisor
+          puy build puyvisor -o "$RUNNER_TEMP/puyvisor"
+          rm -r "$GITHUB_WORKSPACE/puyvisor"
+      - run: PUYVISOR="$RUNNER_TEMP/puyvisor" tests/e2e-dev.sh

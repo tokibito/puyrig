@@ -1,0 +1,56 @@
+# A program of one's own as a service, with a user, a timer and a setting for the unit of a package
+[vars]
+port = 8080
+
+[[step]]
+timezone = "Asia/Tokyo"
+
+[[step]]
+apt = ["cron", "busybox"]
+recommends = false
+
+[[step]]
+group = "app-admins"
+
+[[step]]
+user = "app"
+system = true
+home = "/srv/app"
+
+[[step]]
+user = "{{item}}"
+each = ["alice", "bob"]
+groups = ["app-admins"]
+authorized_keys = ["keys/{{item}}.pub"]
+
+[[step]]
+directory = "/srv/app/www"
+source = "files/www"
+owner = "app"
+
+[[step]]
+file = "/etc/app.env"
+content = "PORT={{port}}\n"
+
+[[step]]
+service = "app"
+unit = "files/app.service"
+enabled = true
+running = true
+restart_on = ["/etc/app.env"]
+
+[[step]]
+service = "app-report.service"
+unit = "files/app-report.service"
+
+[[step]]
+service = "app-report.timer"
+unit = "files/app-report.timer"
+enabled = true
+running = true
+
+[[step]]
+service = "cron"
+override = "files/cron.conf"
+enabled = true
+running = true

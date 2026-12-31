@@ -18,6 +18,7 @@ type
     function FindGroup(const Name: string; out Id: Int64): Boolean;
     function HomeOf(const User: string): string;
     function LockPath: string;
+    function StateDirectory: string;
   end;
 
 // Release is the contents of /etc/os-release
@@ -123,6 +124,14 @@ begin
   var Directory := TPath.Combine(TPath.GetHomePath, '.cache', 'puyrig');
   TDirectory.CreateDirectory(Directory);
   Result := TPath.Combine(Directory, 'lock');
+end;
+
+function TLinux.StateDirectory: string;
+begin
+  if GetCurrentUser.UserId = 0 then
+    Result := '/var/lib/puyrig'
+  else
+    Result := TPath.Combine(TPath.GetHomePath, '.local/state/puyrig');
 end;
 
 end.

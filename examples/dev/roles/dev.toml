@@ -1,0 +1,131 @@
+[vars]
+uv_arch = { amd64 = "x86_64", arm64 = "aarch64" }
+
+# Tools and libraries
+
+[[step]]
+apt = [
+  "apt-transport-https", "ca-certificates", "curl", "gnupg", "software-properties-common", "sudo", "wget",
+  "build-essential", "gettext", "git", "mercurial", "pkg-config", "sqlite3", "tree", "unzip", "zip",
+  "libcurl4-openssl-dev", "libffi-dev", "libjpeg-dev", "libmemcached-dev", "libmysqlclient-dev", "libpng-dev",
+  "libpq-dev", "libsqlite3-dev", "libssl-dev", "libxml2-dev", "libxslt1-dev", "libz-dev",
+]
+
+# Language and time
+
+[[step]]
+apt = ["language-pack-ja", "locales", "tzdata"]
+
+[[step]]
+locale = "ja_JP.UTF-8"
+
+[[step]]
+timezone = "Asia/Tokyo"
+
+# Python, for the user. With the PPA deadsnakes instead, for all users:
+#   ppa = "deadsnakes/ppa"
+#   apt = ["python3.13", "python3.13-dev", "python3.13-venv"]
+
+[[step]]
+download = "/usr/local/bin/uv"
+url = "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-{{uv_arch}}-unknown-linux-gnu.tar.gz"
+extract = "uv-{{uv_arch}}-unknown-linux-gnu/uv"
+mode = "0755"
+[step.sha256]
+amd64 = "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9"
+arm64 = "8c02faed8eca1fba99194a9ee56c4795ff78d894bb28559cc2898257d7a88fef"
+
+[[step]]
+shell = "uv python install {{item}}"
+unless = "uv python find --managed-python --no-python-downloads {{item}}"
+each = ["3.11", "3.12", "3.13", "3.14"]
+run_as = "{{login}}"
+
+# Node.js
+
+[[step]]
+apt_repository = "nodesource"
+uris = ["https://deb.nodesource.com/node_24.x"]
+suites = ["nodistro"]
+components = ["main"]
+key_url = "https://deb.nodesource.com/gpgkey/nodesource.gpg.key"
+key_sha256 = "b42e0321dabdc24e892115da705cf061167eac12a317f23d329862d0aa0a271d"
+
+[[step]]
+apt = ["nodejs"]
+
+# Databases
+
+[[step]]
+apt = ["mysql-server", "mysql-client"]
+debconf = [
+  { question = "mysql-server/root_password", type = "password", value = { secret = "mysql_root" } },
+  { question = "mysql-server/root_password_again", type = "password", value = { secret = "mysql_root" } },
+]
+
+[[step]]
+apt = ["memcached", "redis-server", "redis-tools"]
+
+[[step]]
+service = "{{item}}"
+each = ["mysql", "memcached", "redis-server"]
+enabled = true
+running = true
+
+# Docker
+
+[[step]]
+apt_repository = "docker"
+uris = ["https://download.docker.com/linux/ubuntu"]
+suites = ["{{codename}}"]
+components = ["stable"]
+key_url = "https://download.docker.com/linux/ubuntu/gpg"
+key_sha256 = "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570"
+
+[[step]]
+apt = ["docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin"]
+
+[[step]]
+service = "{{item}}"
+each = ["containerd", "docker"]
+enabled = true
+running = true
+
+[[step]]
+user = "{{login}}"
+groups = ["docker"]
+
+# Google Cloud
+
+[[step]]
+apt_repository = "google-cloud-cli"
+uris = ["https://packages.cloud.google.com/apt"]
+suites = ["cloud-sdk"]
+components = ["main"]
+key_url = "https://packages.cloud.google.com/apt/doc/apt-key.gpg"
+key_sha256 = "3ecc63922b7795eb23fdc449ff9396f9114cb3cf186d6f5b53ad4cc3ebfbb11f"
+
+[[step]]
+apt = ["google-cloud-cli-app-engine-python"]
+
+[[step]]
+apt = ["google-cloud-cli-cloud-build-local"]
+# There is none for arm64
+when = { arch = "amd64" }
+
+[[step]]
+download = "/usr/local/bin/cloud-sql-proxy"
+url = "https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.11.0/cloud-sql-proxy.linux.{{arch}}"
+mode = "0755"
+[step.sha256]
+amd64 = "a72ba383fb42f0ecb045d3d35b7b8d7cb19d15ac74f39a6f69907c555e232090"
+arm64 = "f5d0d7fac31cf7c5165605bf6d6860609f073c10701cc74ddd764c27210afba0"
+
+# ngrok, whose address always has the newest version, so that there is no hash to compare with
+
+[[step]]
+download = "/usr/local/bin/ngrok"
+url = "https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-{{arch}}.tgz"
+extract = "ngrok"
+unpinned = true
+mode = "0755"

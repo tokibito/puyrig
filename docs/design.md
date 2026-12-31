@@ -1,8 +1,8 @@
 # puyrig の設計
 
-> 状態: 2026-12-31 に合意し、実装中。できているのは、設定の検査、`--local` の `plan` と `apply`、項目の `file`、`block`、`directory`、
-> `link`、`command`、`shell`。残りは [todo](todo/README.md) にある。実装しながら変えたことは
-> [DECISIONS.md](reports/DECISIONS.md) に書き、ここも直す。
+> 状態: 2026-12-31 に合意し、実装中。できているのは、設定の検査、`--local` の `plan` と `apply`、5 章の項目すべて、秘密の `env`、
+> `file`、`command`。残りは [todo](todo/README.md) にある。実装しながら変えたことは [DECISIONS.md](reports/DECISIONS.md) に書き、
+> ここも直す。
 
 サーバーのあるべき状態を TOML に書くと、SSH の先または手元のマシンをそれに合わせる**汎用の**道具。Puy 0.4.0 の標準機能だけで書く。
 
@@ -408,8 +408,7 @@ enabled = true
 running = true
 ```
 
-- `unit` と `override` の変更は、`restart_on` に書かなくても再起動の対象にする。`daemon-reload` も自動で行う。要るかどうかは systemd に
-  尋ねる（`NeedDaemonReload`）ので、前回が途中で失敗していても取りこぼさない［確認］
+- `unit` と `override` の変更は、`restart_on` に書かなくても再起動の対象にする。`daemon-reload` も自動で行う（D-11）
 - 置く前に `systemd-analyze verify` にかける。キーの綴りの間違いや、ないコマンドを見つけられる［確認］
 - **起動した後、少し待ってもう一度状態を見る**。すぐに落ちるサービスでも、`systemctl start` は成功を返し、直後は `active` と
   出る［確認］。落ちていたら失敗にし、`journalctl` の終わりの行を示す

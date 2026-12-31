@@ -4,8 +4,7 @@ Brings servers into the state that you describe, as a single program without any
 ([Puy](https://github.com/puy-lang/puy)).
 
 > [!WARNING]
-> **Under construction.** So far it only sets up the computer it runs on (`--local`), and only files and commands. SSH, packages and
-> services come next. There is no release yet.
+> **Under construction.** So far it only sets up the computer it runs on (`--local`). SSH comes next. There is no release yet.
 
 - You write how things should be, and puyrig finds out what is missing and changes only that. The second run changes nothing.
 - `plan` shows the changes, with the difference of files, before anything happens.
@@ -14,7 +13,8 @@ Brings servers into the state that you describe, as a single program without any
 
 ## Trying it
 
-puyrig sets up Debian and Ubuntu, on x86_64 and arm64. Tried in containers of Debian 12, Debian 13 and Ubuntu 24.04 on both.
+puyrig sets up Debian and Ubuntu, on x86_64 and arm64. Tried in containers of Debian 12, Debian 13 and Ubuntu 24.04 on both,
+and in a virtual machine of Ubuntu 24.04 on x86_64.
 
 Install Puy 0.4.0 and build the program:
 
@@ -44,14 +44,15 @@ sudo puyrig plan --local        # what would change
 sudo puyrig apply --local       # change it
 ```
 
-[examples/files](examples/files) has more. Try it in a virtual machine, such as one of [puyvisor](https://github.com/tokibito/puyvisor).
+There are [examples](examples): [files](examples/files) and commands, a [program of one's own](examples/app) as a service, and a
+[computer for development](examples/dev) with databases, Docker, Python and Node.js. Try them in a virtual machine, such as one of [puyvisor](https://github.com/tokibito/puyvisor).
 
 ## The project
 
 | File | Contents |
 | --- | --- |
-| `puyrig.toml` | `[vars]`, `[hosts.NAME]`, and `[[step]]` for all hosts |
-| `puyrig.local.toml` | `[vars]` and `[hosts.NAME]` that only you have; add it to `.gitignore` |
+| `puyrig.toml` | `[vars]`, `[secrets]`, `[hosts.NAME]`, and `[[step]]` for all hosts |
+| `puyrig.local.toml` | `[vars]`, `[secrets]` and `[hosts.NAME]` that only you have; add it to `.gitignore` |
 | `roles/NAME.toml` | `[vars]` and `[[step]]` of a role, for `apply --local NAME` |
 
 Steps run in the order in which they are written, those of `puyrig.toml` first. puyrig stops at the first that fails; correct the cause
@@ -65,16 +66,41 @@ and run it again. A step that you take out of the project leaves on the computer
 | `block = "/path"` | a few lines in a file that exists: `name`, `content` or `source`; `template`, `comment` (`#`) |
 | `directory = "/path"` | `source` to copy a directory of the project; `owner`, `group`, `mode` |
 | `link = "/path"` | `target` |
+| `download = "/path"` | `url` and `sha256`, or `unpinned = true`; `extract` for one file of an archive, `unpack = true` for all, with `strip = "1"`; `owner`, `group`, `mode` |
+| `apt = ["package"]` | `debconf`, `recommends = false` |
+| `deb = "package"` | `source`, or `url` with `sha256` and `version` |
+| `apt_repository = "name"` | `uris`, `suites`, `components`, `architectures`; `key`, or `key_url` with `key_sha256` |
+| `ppa = "owner/name"` | only on Ubuntu |
+| `service = "name"` | `unit`, `override`, `template`, `enabled`, `running`, `masked`, `restart_on`, `reload_on` |
+| `user = "name"` | `groups`, `authorized_keys`, `home`, `shell`, `system = true` |
+| `group = "name"` | `system = true` |
+| `timezone = "Asia/Tokyo"` | |
+| `locale = "ja_JP.UTF-8"` | |
 | `command = ["program", "argument"]` | one of `creates`, `unless`, `only_if`, or `always = true`; `dir`, `env`, `stdin`, `run_as` |
 | `shell = "script"` | the same; it stops at the first line that fails |
 
-- `state = "absent"` removes a file, block, directory or link. A directory has to be empty, unless there is `recursive = true`.
+- `state = "absent"` works for all but `download`, `deb`, `timezone`, `locale` and commands. A directory has to be empty, unless there is `recursive = true`.
 - What you leave out of `owner`, `group` and `mode` stays as it is. New files get `0644`, new directories `0755`.
 - `directory` with `source` does not remove what else is in the directory. Files that you may execute get `0755`, others `0644`.
 - `creates` is a path, `unless` and `only_if` are for the shell. A command runs only if there is no `creates`, `unless` fails and
   `only_if` succeeds, and afterwards that must no longer be so. `plan` runs `unless` and `only_if`, too, so they must not change
   anything.
 - The difference of a file that others may not read is not shown.
+- A download gets its name only when its hash is right. A new `sha256` replaces the file; one that is `unpinned` stays as it is.
+  puyrig unpacks `.tar` and `.tar.gz`.
+- `apt` installs what is missing, also when only another package provides the name. It does not update what is there. A `deb` that is
+  installed in a newer version stays, too.
+- `debconf` answers questions of a package before it is installed: a list of `{ question, type, value }`, with `package` if it is not the
+  first of the list. It has no effect on packages that are there already.
+- When a new repository does not work, puyrig takes it away again.
+- `service` puts `unit` into `/etc/systemd/system`, and `override` next to a unit that belongs to a package. New ones restart the
+  service, and so does each change of the files in `restart_on`, by whom and whenever it was made; `reload_on` only reloads it. For a
+  service of which puyrig does not know what it has read, that is once at the beginning.
+- A service that ends right after its start is a failure; the end of its journal is shown.
+- `groups` and `authorized_keys` add to what a user has, and take nothing away. The home directory of a removed user stays.
+
+puyrig keeps what it cannot see in `/var/lib/puyrig`: which files a service has read, and from which archives files are. Without it, a
+service restarts and an archive is unpacked once more. The output of the last `apt-get` is there, too.
 
 ### Variables and conditions
 
@@ -86,6 +112,19 @@ and run it again. A step that you take out of the project leaves on the computer
 - `{ amd64 = "x86_64", arm64 = "aarch64" }` as a value takes the one for the target.
 - `when = { distro = "ubuntu", version = ["22.04", "24.04"] }` leaves the step out where this is not so.
 - `each = ["a", "b"]` repeats a step with `{{item}}`; with tables such as `{ name = "a" }`, use `{{item.name}}`.
+
+### Secrets
+
+```toml
+[secrets]
+db_password = { env = "DB_PASSWORD" }
+api_token = { command = ["pass", "api/token"] }
+tls_key = { file = "secrets/tls.key" }        # keep it out of the repository
+```
+
+`{ secret = "db_password" }` takes the place of a text in `env` and `stdin` of a command, and in `value` of `debconf`. puyrig shows
+`***` for it, also in the output of programs, unless they change it, as base64 does. With `sudo`, use
+`--preserve-env=DB_PASSWORD`.
 
 ### Exit codes
 
@@ -101,7 +140,9 @@ and run it again. A step that you take out of the project leaves on the computer
 ```
 puy fmt
 puy test
-tests/e2e.sh        # sets up containers; needs Docker
+tests/e2e.sh                # sets up containers; needs Docker
+tests/e2e-system.sh         # the same with systemd, packages and services
+tests/e2e-dev.sh            # examples/dev in a real virtual machine; needs KVM and puyvisor
 ```
 
 The [design](docs/design.md), the [decisions](docs/reports/DECISIONS.md) and the [report](docs/reports/REPORT.md) on how practical Puy is

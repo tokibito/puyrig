@@ -23,6 +23,7 @@ type
     function FindGroup(const Name: string; out Id: Int64): Boolean;
     function HomeOf(const User: string): string;
     function LockPath: string;
+    function StateDirectory: string;
   end;
 
   // A new directory, deleted at the end of the test
@@ -60,6 +61,11 @@ begin
 end;
 
 function TSomeTarget.LockPath: string;
+begin
+  Result := '';
+end;
+
+function TSomeTarget.StateDirectory: string;
 begin
   Result := '';
 end;
@@ -240,6 +246,67 @@ begin
     'puyrig.toml:3: `always`: use true or false'
   );
   Refuse('[[step]]'#10'shell = "{{item}}"'#10'always = true', 'only in a step with `each`');
+end;
+
+[Test]
+procedure NamesWhatIsWrongWithTheSystem;
+begin
+  Refuse('[[step]]'#10'apt = "curl"', 'puyrig.toml:2: `apt`: expected a list');
+  Refuse('[[step]]'#10'apt = ["curl", "x=1"]', '`x=1` is not the name of a package');
+  Refuse('[[step]]'#10'apt = ["--purge"]', '`--purge` is not the name of a package');
+  Refuse(
+    '[[step]]'#10'apt = ["x"]'#10'debconf = [{ question = "a" }]',
+    'puyrig.toml:3: `type` is missing'
+  );
+  Refuse('[[step]]'#10'ppa = "deadsnakes"', 'puyrig.toml:2: `ppa`: write it as "OWNER/NAME"');
+  Refuse('[[step]]'#10'apt_repository = "x"'#10'uris = ["y"]'#10'key = "z"', '`suites` is missing');
+  Refuse('[[step]]'#10'deb = "x"'#10'url = "https://x/y"'#10'version = "1"', '`sha256` is missing');
+  Refuse(
+    '[[step]]'#10'download = "/x"'#10'url = "ftp://x/y"'#10'unpinned = true',
+    'puyrig.toml:3: `url`: use an address'
+  );
+  Refuse(
+    '[[step]]'#10'download = "/x"'#10'url = "https://x/y"',
+    'write unpinned = true to do without'
+  );
+  Refuse(
+    '[[step]]'#10'download = "/x"'#10'url = "https://x/y"'#10'sha256 = "12"',
+    'puyrig.toml:4: `sha256`: a SHA-256 has'
+  );
+  Refuse('[[step]]'#10'service = "x"', 'puyrig.toml:1: say what the service should be');
+  Refuse('[[step]]'#10'service = "-x"'#10'running = true', '`-x` is not the name of a unit');
+  Refuse(
+    '[[step]]'#10'service = "x"'#10'restart_on = ["y"]',
+    'puyrig.toml:3: `restart_on`: write whole paths'
+  );
+  Refuse('[[step]]'#10'user = "A b"', '`A b` cannot be a name');
+  Refuse('[[step]]'#10'user = "root"'#10'state = "absent"', 'puyrig does not remove root');
+  Refuse(
+    '[[step]]'#10'user = "a"'#10'authorized_keys = ["none"]',
+    '`none` is neither a public key nor a file'
+  );
+  Refuse('[[step]]'#10'timezone = "../x"', 'write it like "Asia/Tokyo"');
+  Refuse('[[step]]'#10'locale = "ja"', 'write it like "ja_JP.UTF-8"');
+  // `group` is a step only by itself
+  Refuse('[[step]]'#10'group = "a"'#10'mode = "0644"', '`mode`: there is no such item here');
+end;
+
+[Test]
+procedure ChecksSecrets;
+begin
+  Refuse('[secrets]'#10'a = "pa55"', 'puyrig.toml:2: `a`: say where the secret comes from');
+  Refuse('[secrets]'#10'a = { env = "A", file = "b" }', 'write one of `env`, `file` and `command`');
+  Refuse(
+    '[[step]]'#10'shell = "x"'#10'always = true'#10'env = { P = { secret = "a" } }',
+    'puyrig.toml:4: `env`: there is no secret `a`'
+  );
+  // Arguments show in the list of processes
+  Refuse(
+    '[secrets]'#10'a = { env = "A" }'#10'[[step]]'#10'shell = "echo {{a}}"'#10'always = true',
+    'there is no variable `a`'
+  );
+  // A PPA is only for Ubuntu
+  Refuse('[secrets]'#10'a = 1', 'say where the secret comes from');
 end;
 
 [Test]

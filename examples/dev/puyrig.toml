@@ -1,0 +1,9 @@
+# A computer for the development of web applications, with Ubuntu 24.04 on x86_64 or arm64. To try it in a virtual machine:
+#   export MYSQL_ROOT_PASSWORD=...
+#   sudo --preserve-env=MYSQL_ROOT_PASSWORD puyrig apply --local dev
+[vars]
+# Who develops there. Has to exist
+login = "ubuntu"
+
+[secrets]
+mysql_root = { env = "MYSQL_ROOT_PASSWORD" }

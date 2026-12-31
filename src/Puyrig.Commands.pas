@@ -21,7 +21,7 @@ type
     FDirectory: string;
     FUser: string;
     FVariables: TArray<TNamedText>;
-    FInput: string;
+    FInput: TNamedText;
     FCreates: string;
     FUnless: string;
     FOnlyIf: string;
@@ -36,6 +36,17 @@ type
 // Runs a command with its output in one stream, of which it returns the end. Does not wait for
 // programs that the command leaves in the background
 function RunToTheEnd(const Command: TCommand; const Input: string): TRunResult;
+
+// The output of a program of the system in English, or an exception with what it said
+function Ask(const Name: string; const Args: TArray<string>): string;
+// The same, but a failure only makes the result empty
+function TryAsk(const Name: string; const Args: TArray<string>): string;
+// To change something. Raises with the end of the output
+procedure Tell(const Name: string; const Args: TArray<string>; const Input: string = '');
+// For a title: the beginning
+function FirstLine(const Text: string): string;
+// The last lines, as part of a message
+function LastLines(const Output: string): string;
 
 implementation
 
@@ -114,6 +125,47 @@ begin
   Result.Output := PlainText(TEncoding.UTF8.GetString(Kept));
 end;
 
+function LastLines(const Output: string): string;
+begin
+  var Lines := Output.TrimRight.Split([#10]);
+  if Length(Lines) > LinesOnFailure then
+    Lines := ['...'] + Lines[Length(Lines) - LinesOnFailure..];
+  Result := string.Join(#10, Lines);
+end;
+
+function Ask(const Name: string; const Args: TArray<string>): string;
+begin
+  var Found := TCommand.Create(Name)
+      .Args(Args)
+      .Env('LC_ALL', 'C.UTF-8')
+      .Stdin(TStdio.Null)
+      .Output(False);
+  if not Found.Status.Success then
+    raise EPuyrig.Create(
+      '`' + Name + '` failed (' + Found.Status.ToString + ')'#10 + LastLines(Found.StderrText)
+    );
+  Result := Found.StdoutText;
+end;
+
+function TryAsk(const Name: string; const Args: TArray<string>): string;
+begin
+  var Found := TCommand.Create(Name)
+      .Args(Args)
+      .Env('LC_ALL', 'C.UTF-8')
+      .Stdin(TStdio.Null)
+      .Output(False);
+  Result := IfThen(Found.Status.Success, Found.StdoutText);
+end;
+
+procedure Tell(const Name: string; const Args: TArray<string>; const Input: string = '');
+begin
+  var Run := RunToTheEnd(TCommand.Create(Name).Args(Args).Env('LC_ALL', 'C.UTF-8'), Input);
+  if not Run.Status.Success then
+    raise EPuyrig.Create(
+      '`' + Name + '` failed (' + Run.Status.ToString + ')'#10 + LastLines(Run.Output)
+    );
+end;
+
 function FirstLine(const Text: string): string;
 begin
   Result := Text.Trim;
@@ -144,7 +196,7 @@ begin
     FDirectory := Fields.PathText('dir');
   FUser := Fields.Text('run_as');
   FVariables := Fields.NamedTexts('env');
-  FInput := Fields.Text('stdin');
+  FInput := Fields.SecretOrText('stdin');
   if Fields.Has('creates') then
     FCreates := Fields.PathText('creates');
   if Fields.Has('unless') then
@@ -161,6 +213,14 @@ begin
       'a command needs `creates`, `unless` or `only_if`, which tell whether it still has to run; ' +
           'write always = true if it is to run each time'
     );
+end;
+
+function ValueOf(const Text: TNamedText; const Target: TTarget): string;
+begin
+  if Text.Secret = '' then
+    Result := Text.Text
+  else
+    Result := Target.Secrets.Value(Text.Secret);
 end;
 
 function TCommandStep.Prepare(
@@ -182,7 +242,7 @@ begin
       Result.Dir(IfThen(TDirectory.Exists(Home), Home, '/'));
   end;
   for var Variable in FVariables do
-    Result.Env(Variable.Name, Variable.Text);
+    Result.Env(Variable.Name, ValueOf(Variable, Target));
 end;
 
 function TCommandStep.Succeeds(const Script: string; const Target: TTarget): Boolean;
@@ -216,15 +276,12 @@ end;
 
 procedure TCommandStep.Apply(const Target: TTarget);
 begin
-  var Run := RunToTheEnd(Prepare(FArguments, Target), FInput);
+  var Run := RunToTheEnd(Prepare(FArguments, Target), ValueOf(FInput, Target));
   if Run.Status.Success then
     Exit;
-  var Lines := Run.Output.TrimRight.Split([#10]);
-  if Length(Lines) > LinesOnFailure then
-    Lines := ['...'] + Lines[Length(Lines) - LinesOnFailure..];
   raise EPuyrig.Create(
     'the command failed (' + Run.Status.ToString + ')' +
-        IfThen(Run.Output.Trim <> '', #10 + string.Join(#10, Lines))
+        IfThen(Run.Output.Trim <> '', #10 + LastLines(Run.Output))
   );
 end;
 

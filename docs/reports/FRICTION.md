@@ -75,6 +75,7 @@ WriteLn(Child.Stdout.Read(Buffer, 10)); // 0（標準入力が /dev/null のと�
 
 - `Puy.Tasks`、`Puy.CommandLine`、`Puy.Toml`、`Puy.OS` に説明がなく、宣言だけを見て試した（puyvisor の F-03）
 - `TCommandLine` にサブコマンドがない（puyvisor の F-02）。同じ `Parse` と `Dispatch` を、3 つ目のプログラムでも書いた
+- `Exit(...)` でしか終わらない `while True` に E2001 が出る（puybox の F-17）
 
 ## 使ってみて問題がなかったもの
 

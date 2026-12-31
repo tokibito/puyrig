@@ -6,6 +6,7 @@ implementation
 
 uses
   Puy.Testing,
+  Puyrig.Apt,
   Puyrig.Common,
   Puyrig.Diff,
   Puyrig.Files,
@@ -66,6 +67,20 @@ begin
   Assert(ReadRelease('ID=fedora', '').Family = 'redhat');
   Assert(ReadRelease('ID="amzn"'#10'ID_LIKE="fedora"', '').Family = 'redhat');
   Assert(ReadRelease('ID=alpine', '').Family = '');
+end;
+
+[Test]
+procedure KnowsWhatIsInstalled;
+begin
+  var List := ParseInstalled(
+    'zlib1g-dev'#9'amd64'#9'installed'#9'1:1.3'#9'libz-dev (= 1:1.3), x'#10 +
+        'gone'#9'all'#9'config-files'#9'2'#9#10'broken'#9'all'#9'half-configured'#9'2'#9#10
+  );
+  Assert(Length(List) = 3);
+  for var Name in ['zlib1g-dev', 'libz-dev', 'x', 'zlib1g-dev:amd64'] do
+    Assert(IsThere(List, Name), Name);
+  for var Name in ['gone', 'broken', 'zlib1g', 'zlib1g-dev:arm64', ''] do
+    Assert(not IsThere(List, Name), Name);
 end;
 
 end.

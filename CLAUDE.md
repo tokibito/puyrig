@@ -12,6 +12,8 @@ puy fmt                             # format; CI runs `puy fmt --check`
 puy test                            # unit tests; those of steps change only a temporary directory
 puy build puyrig -o dist/puyrig     # also --target linux-arm64 and others
 tests/e2e.sh [IMAGE...]             # sets up containers with examples/files, twice; needs Docker
+tests/e2e-system.sh [IMAGE...]      # with systemd and examples/app: packages, services, users
+tests/e2e-dev.sh                    # examples/dev in a virtual machine; needs KVM and puyvisor
 ```
 
 - **Run `puy build` as well before a push.** `puy test` does not compile units that no test uses.
@@ -20,9 +22,10 @@ tests/e2e.sh [IMAGE...]             # sets up containers with examples/files, tw
 
 ## Layout
 
-- `src/Puyrig.*.pas`: `Cli` (commands) → `Project` (reads and checks the files) → `Runner` (goes through the steps) → `Files`,
-  `Commands` (the steps, which descend from `TStep` in `Steps`) → `IPlatform` in `Platform`, with `Linux` behind it. `Host` chooses it.
+- `src/Puyrig.*.pas`: `Cli` (commands) → `Project` (reads and checks the files) → `Runner` (goes through the steps) → the steps,
+  which descend from `TStep` in `Steps`: `Files`, `Download`, `Apt`, `Services`, `Accounts`, `Regional`, `Commands` → `IPlatform` in `Platform`, with `Linux` behind it. `Host` chooses it.
 - `Fields` reads the items of a step and collects what is wrong with them, `Lines` finds their lines.
+- `State` is what puyrig keeps on the target, only for what cannot be seen there. `Secrets` fetches and hides passwords.
 - `examples/`: projects that work as they are. The e2e tests use them.
 - `docs/design.md`: the design, also of what is not built yet. `docs/todo/`: open tasks, one file each.
 - `docs/reports/`: decisions, problems of Puy, and the assessment of Puy.
@@ -45,6 +48,8 @@ tests/e2e.sh [IMAGE...]             # sets up containers with examples/files, tw
 
 - A mistake in a project has to be found before the first change, and is named with its file and line (`TFields.Wrong`).
 - Never print a secret, or the contents of a file that others may not read. Never put one into the arguments of a program.
+- Run other programs with `Ask`, `TryAsk` and `Tell` of `Commands`, and apt with `Apt`, whose output goes to a file so that Ctrl+C does
+  not stop dpkg half way.
 - Write files with `ReplaceFile`, so that nobody sees half of one.
 - Raise `EPuyrig` for failures that the user sees, and say what to do next.
 - Pass text from files and other programs through `PlainText` before showing it.

@@ -73,7 +73,8 @@ puyrig apply --all --first 1    # one, and then the others if it is all right
 - What fails on one server does not stop the others. `--max-failures` ends the run after so many. The output of each is kept in
   `~/.local/state/puyrig/logs`.
 - When the connection breaks, the server finishes the step it is at, and no more. Run the same command again.
-- Works from Linux. macOS and Windows build and pass the unit tests, but nobody has tried SSH from there.
+- Works from Linux, and from Windows with the `ssh` of Microsoft or that of Git. From macOS, only the connection and the sending have been
+  tried so far.
 
 If `sudo` wants a password, puyrig asks for it once and uses it for all. Or say where it is:
 
@@ -226,6 +227,8 @@ puy test
 tests/e2e.sh                # sets up containers; needs Docker
 tests/e2e-ssh.sh            # several containers through SSH, and tasks
 tests/e2e-system.sh         # the same with systemd, packages and services
+tests/e2e-windows.sh        # an Ubuntu in WSL from Windows; only for CI
+tests/e2e-macos.sh          # as much of SSH as goes without a Linux; only for CI
 tests/e2e-dev.sh            # examples/dev in a real virtual machine; needs KVM and puyvisor
 ```
 

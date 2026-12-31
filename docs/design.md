@@ -29,15 +29,47 @@
 
 **選んだ案: 単体の実行ファイルを対象に送り、中で動かす。SSH の接続は 1 台につき 1 回だけ。**
 
-```
-手元の puyrig ── ssh ホスト 'sh -c 起動用の短いスクリプト'
-  ← OS と CPU の種類、送付済みかどうか
-  → 実行ファイル（なければ。gzip で約 4〜5 MB、SHA-256 で照合）
-  ← sudo にパスワードが要るか
-  → パスワード（要るときだけ）
-  ← 起動した
-  → 設定、送るファイル、秘密、「plan」か「apply」
-  ← 1 項目ごとの結果
+図 1: `puyrig apply` の流れ。（1）〜（3）は終了コード。
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as 利用者
+    participant C as 手元の puyrig
+    participant S as 対象の sh<br/>（起動用スクリプト）
+    participant A as 対象の puyrig<br/>（root で動く）
+
+    U->>C: puyrig apply web1
+    C->>C: 設定全体を検査
+    Note over C: 間違いがあれば「ファイル:行」を示して終了（2）
+    C->>C: 使う秘密を読む
+    C->>S: ssh で接続（1 台につき 1 回だけ）
+    Note over C,S: つながらなければ終了（3）
+    S-->>C: OS と CPU の種類、実行ファイルの有無
+    opt 同じ版の実行ファイルがまだない
+        C->>S: 実行ファイル（約 4〜5 MB）
+        S->>S: SHA-256 を照合して ~/.cache/puyrig に置く
+    end
+    S-->>C: sudo にパスワードが要るか
+    opt 要る
+        C->>U: パスワードを尋ねる
+        U-->>C: 入力
+        C->>S: 標準入力で渡す
+    end
+    S->>A: sudo で起動
+    Note over C,A: ここからは同じ接続のまま、対象の puyrig と直接やり取り
+    A-->>C: 起動した
+    C->>A: 設定、送るファイル、秘密、「plan」か「apply」
+    A->>A: ロックを取り、対象の OS に合わない項目がないか確認
+    Note over A: あれば、何も変えずに終了
+    loop step を書いた順に
+        A->>A: 確認 → 変更 → 再確認（図 2）
+        A-->>C: 結果（変更なし / 変更した / 失敗）
+        C-->>U: 表示（秘密は *** にする）
+    end
+    A->>A: 一時ファイルとロックを片付ける
+    A-->>C: 終了
+    C-->>U: ホストごとのまとめと終了コード
 ```
 
 - 確認も変更も対象の中で行うので、項目が増えても通信の往復は増えない。`ControlMaster` に頼らず、Windows の Microsoft 版の `ssh`
@@ -227,6 +259,39 @@ Puy の TOML は、構文の間違いには行番号を付けるが、未知の�
 1. **確認**: 今の状態を調べ、変わる点を求める（`plan` はここまで）
 2. **変更**: 違うときだけ
 3. **再確認**: もう一度調べ、まだ違えば失敗にする。「2 回目に変更なし」にならない項目を、1 回目で見つけるため
+
+図 2: `step` 1 つの流れ。
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant P as 対象の puyrig
+    participant M as 対象のマシン<br/>（ファイル、apt、systemd など）
+    participant R as 記録<br/>（state.json）
+
+    P->>M: 確認: 今の状態を調べる
+    M-->>P: 今の状態
+    opt restart_on のあるサービス、展開した書庫
+        P->>R: 前回のハッシュを読む
+        R-->>P: ハッシュ
+    end
+    alt 設定と同じ
+        Note over P: 「変更なし」として次の step へ
+    else 違う（plan のとき）
+        Note over P: 差分を示すだけで、次の step へ
+    else 違う（apply のとき）
+        P->>M: 変更する
+        M-->>P: 終了
+        P->>M: 再確認: もう一度調べる
+        M-->>P: 変更後の状態
+        alt 設定と同じになった
+            P->>R: 必要ならハッシュを書く
+            Note over P: 「変更した」として次の step へ
+        else まだ違う、または変更に失敗
+            Note over P: このホストはここで止まる（1）<br/>場所、理由、次にすることを示す
+        end
+    end
+```
 
 | 落とし穴 | 対策 |
 | --- | --- |
@@ -443,6 +508,26 @@ other = { prompt = true }
 image = "ubuntu-24.04"
 copy = ["./provision:provision"]             # `puyrig bundle provision` で作ったもの
 provision = "cd provision && sudo ./apply"   # CPU に合う実行ファイルを選んで動かす
+```
+
+図 3: puyvisor から使うときの流れ。
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as 利用者
+    participant C as 手元の puyrig
+    participant V as puyvisor
+    participant A as VM の中の puyrig
+
+    U->>C: puyrig bundle provision
+    C-->>U: 一式（Linux 用の実行ファイル、設定、起動用スクリプト）
+    U->>V: puyvisor up
+    V->>V: VM を作って起動
+    V->>A: 一式を送り、sudo ./apply を実行
+    A->>A: 検査してから、step を順に処理（図 2 と同じ）
+    A-->>V: 終了コード
+    V-->>U: 成功か失敗
 ```
 
 `puyrig bundle` は、Windows や macOS の利用者が Linux 用の実行ファイルを用意する手間をなくすためのもの。VM を作った後は、

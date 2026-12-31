@@ -104,4 +104,5 @@ puy test
 tests/e2e.sh        # sets up containers; needs Docker
 ```
 
-The [design](docs/design.md) and the [decisions](docs/reports/DECISIONS.md) are in Japanese.
+The [design](docs/design.md), the [decisions](docs/reports/DECISIONS.md) and the [report](docs/reports/REPORT.md) on how practical Puy is
+for this are in Japanese.

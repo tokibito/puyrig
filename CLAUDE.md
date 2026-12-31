@@ -25,7 +25,7 @@ tests/e2e.sh [IMAGE...]             # sets up containers with examples/files, tw
 - `Fields` reads the items of a step and collects what is wrong with them, `Lines` finds their lines.
 - `examples/`: projects that work as they are. The e2e tests use them.
 - `docs/design.md`: the design, also of what is not built yet. `docs/todo/`: open tasks, one file each.
-- `docs/reports/`: decisions, and problems of Puy.
+- `docs/reports/`: decisions, problems of Puy, and the assessment of Puy.
 
 ## Adding a kind of step
 

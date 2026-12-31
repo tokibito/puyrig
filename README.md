@@ -73,7 +73,8 @@ puyrig apply --all --first 1    # one, and then the others if it is all right
 - What fails on one server does not stop the others. `--max-failures` ends the run after so many. The output of each is kept in
   `~/.local/state/puyrig/logs`.
 - When the connection breaks, the server finishes the step it is at, and no more. Run the same command again.
-- Works from Linux. macOS and Windows build and pass the unit tests, but nobody has tried SSH from there.
+- Works from Linux, and from Windows with the `ssh` of Microsoft or that of Git. From macOS, only the connection and the sending have been
+  tried so far.
 
 If `sudo` wants a password, puyrig asks for it once and uses it for all. Or say where it is:
 

@@ -32,6 +32,8 @@ arm64 の runner で動かした。
 | apt の途中で Ctrl+C。apt は最後まで進み、次の実行はそれを待つ | 成功 | 手動（Ubuntu 24.04 のコンテナ） |
 | **最初の合格条件**: 開発環境の例（26 項目）。2 回目も、再起動の後も「変更なし」 | 成功 | `tests/e2e-dev.sh`（puyvisor で作った Ubuntu 24.04 の VM。x86_64） |
 | SSH で 4 種類のサーバーへ。root、`sudo` のパスワードなしとあり、sudo-rs | 成功 | `tests/e2e-ssh.sh`（Debian 12、13、Ubuntu 24.04、26.04） |
+| Windows から。Microsoft 版と Git 版の `ssh`、sudo のパスワード、`run` | 成功 | `tests/e2e-windows.sh`（GitHub の Windows から、WSL2 の Ubuntu 24.04 へ） |
+| macOS から。つながることと、実行ファイルが欠けずに届くこと | 成功 | `tests/e2e-macos.sh`（Mac 自身へ。Linux の設定はしていない） |
 | 接続の切断、つながらないホスト、間違ったパスワード、端末でのパスワードの入力 | 成功 | `tests/e2e-ssh.sh` |
 | 名前付きの作業。手元でのビルド、1 台ずつの実行、失敗での停止、サービスの再起動 | 成功 | `tests/e2e-ssh.sh`、`tests/e2e-system.sh` |
 | 100 台への `plan` を同時に。`sshd` の設定は既定のまま | 100 台とも成功 | 手動（1 つのコンテナに 100 の接続） |
@@ -45,7 +47,7 @@ arm64 の runner で動かした。
 
 - 使われているサーバーへの適用。試したのは、作ったばかりの VM とコンテナだけ
 - arm64 での開発環境の例の全体。項目ごとの e2e は通っている
-- Windows と macOS からの SSH と、`check` の実行。CI では、設定の検査の単体テストとビルドが通っている
+- macOS から Linux を最後まで設定すること。Windows の端末でのパスワードの入力
 - SELinux や ACL の付いたファイルの置き換え（新しいファイルに引き継がない）
 - 数百 MB のファイルを `directory` で送ること（1 つずつメモリに読んでいる）
 

@@ -72,10 +72,10 @@ for kind in microsoft git; do
   echo "--- $kind: $(command -v ssh), $(ssh -V 2>&1)"
   wsl.exe -d "$distribution" -u root -- sh -c 'rm -rf /home/lock/.cache /etc/demo.conf /opt/demo /srv/demo /tmp/made /etc/only-on-lockbox'
   expect 0 'no problems found' check
-  expect 0 '4 steps: 0 unchanged, 4 to change' plan
-  # Sends the program, about 5 MB
+  # The first connection also sends the program, about 5 MB
+  time expect 0 '4 steps: 0 unchanged, 4 to change' plan
   time expect 0 '4 steps: 0 unchanged, 4 changed' apply
-  time expect 0 '4 steps: 4 unchanged, 0 changed' apply
+  expect 0 '4 steps: 4 unchanged, 0 changed' apply
   # What Windows does not know: that a script may be executed
   [ "$(wsl.exe -d "$distribution" -u root -- stat -c %a /opt/demo/run.sh | tr -d '\r')" = 755 ]
   expect 0 'host = lockbox' run look --set version=2

@@ -52,6 +52,13 @@ jobs:
       - name: Set up containers
         if: runner.os == 'Linux'
         run: tests/e2e.sh
+      - name: Use SSH to an Ubuntu in WSL
+        if: runner.os == 'Windows'
+        shell: bash
+        run: tests/e2e-windows.sh
+      - name: Use SSH to this Mac
+        if: runner.os == 'macOS'
+        run: tests/e2e-macos.sh
 
   system:
     strategy:

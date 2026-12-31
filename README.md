@@ -226,6 +226,8 @@ puy test
 tests/e2e.sh                # sets up containers; needs Docker
 tests/e2e-ssh.sh            # several containers through SSH, and tasks
 tests/e2e-system.sh         # the same with systemd, packages and services
+tests/e2e-windows.sh        # an Ubuntu in WSL from Windows; only for CI
+tests/e2e-macos.sh          # as much of SSH as goes without a Linux; only for CI
 tests/e2e-dev.sh            # examples/dev in a real virtual machine; needs KVM and puyvisor
 ```
 

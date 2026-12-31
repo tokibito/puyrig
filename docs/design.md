@@ -3,7 +3,10 @@
 > 状態: **案（未合意）**。実装はまだない。合意したら、ここを「今の作り」に書き直し、選んだ理由は puyvisor、puybox と同じ
 > `docs/reports/DECISIONS.md` に移す。
 
-サーバーのあるべき状態を TOML に書くと、SSH の先または手元のマシンをそれに合わせる道具。Puy 0.4.0 の標準機能だけで書く。
+サーバーのあるべき状態を TOML に書くと、SSH の先または手元のマシンをそれに合わせる**汎用の**道具。Puy 0.4.0 の標準機能だけで書く。
+
+何を入れるかは、すべて設定の側で決める。Docker、MySQL、Python のような製品の名前は、puyrig のコードに出てこない。最初の合格条件に
+する開発環境は使い方の 1 つで、[dev-environment.md](dev-environment.md) に分けた。
 
 文中の印: **［確認］** は 2026-12-31 に試して確かめたこと（方法は末尾）。**［推測］** はまだ試していないこと。
 
@@ -76,71 +79,62 @@
 
 - 種類ごとの表（`[package]`、`[file]`）ではなく 1 つの並びにする。TOML では、別の名前の表どうしの順番に意味がなく、
   「リポジトリ → パッケージ → 設定 → サービス」の順を表せないため
-- 1 つの `step` は、種類を表すキーをちょうど 1 つ持つ（下の例の `packages`、`file` など）
+- 1 つの `step` は、種類を表すキーをちょうど 1 つ持つ（下の例の `apt`、`file` など）
 
 ```toml
 # puyrig.toml
 [vars]
-login = "vagrant"
+domain = "example.com"
 
-[hosts.dev]                    # `ssh dev` でつながる名前。違うときは ssh = "..."
-roles = ["dev"]
+[hosts.web1]                   # `ssh web1` でつながる名前。違うときは ssh = "..."
+roles = ["base", "web"]
+tags = ["web"]
 
-[hosts.box]
-ssh = "puyvisor-box"
-roles = ["dev"]
-vars = { login = "puyvisor" }
+[hosts.web2]
+ssh = "deploy@192.0.2.12"
+roles = ["base", "web"]
+tags = ["web"]
+vars = { domain = "www2.example.com" }
 ```
 
 ```toml
-# roles/dev.toml
+# roles/base.toml
 [[step]]
-packages = ["curl", "git", "build-essential", "libz-dev"]
+apt = ["curl", "git", "unattended-upgrades"]
 
 [[step]]
-apt_repository = "docker"
-uris = ["https://download.docker.com/linux/ubuntu"]
-suites = ["noble"]
-components = ["stable"]
-key = "keys/docker.asc"        # 設定と一緒に置くファイル。URL と sha256 でもよい
+timezone = "Asia/Tokyo"
 
 [[step]]
-packages = ["docker-ce", "docker-ce-cli", "containerd.io"]
+user = "{{item}}"
+each = ["alice", "bob"]        # 値を変えて繰り返す
+groups = ["sudo"]              # 足すだけ。ほかのグループからは外さない
+authorized_keys = ["keys/{{item}}.pub"]
+```
+
+```toml
+# roles/web.toml
+[[step]]
+ppa = "ondrej/nginx"
+when = { distro = "ubuntu" }
 
 [[step]]
-user = "{{login}}"
-groups = ["docker"]            # 足すだけ。ほかのグループからは外さない
+apt = ["nginx"]
 
 [[step]]
-packages = ["mysql-server"]
-debconf = [
-  { question = "mysql-server/root_password", type = "password", secret = "mysql_root" },
-  { question = "mysql-server/root_password_again", type = "password", secret = "mysql_root" },
-]
+file = "/etc/nginx/conf.d/site.conf"
+source = "files/site.conf"
+template = true
 
 [[step]]
-file = "/etc/mysql/mysql.conf.d/90-dev.cnf"
-source = "files/90-dev.cnf"
-
-[[step]]
-service = "mysql"
+service = "nginx"
 enabled = true
 running = true
-restart_on = ["/etc/mysql/mysql.conf.d/90-dev.cnf"]
+restart_on = ["/etc/nginx/conf.d/site.conf"]
 
 [[step]]
-download = "/usr/local/bin/cloud-sql-proxy"
-url = "https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.11.0/cloud-sql-proxy.linux.{{arch}}"
-sha256 = { amd64 = "…", arm64 = "…" }
-mode = "0755"
-
-[[step]]
-packages = ["google-cloud-cli-cloud-build-local"]
-when = { arch = "amd64" }      # arm64 の配布がない
-
-[[step]]
-shell = "corepack enable"
-creates = "/usr/bin/pnpm"      # これか unless、only_if がないとエラー
+shell = "certbot certonly --webroot -w /var/www/html -d {{domain}} --non-interactive"
+creates = "/etc/letsencrypt/live/{{domain}}"   # これか unless、only_if がないとエラー
 ```
 
 ### 許す範囲
@@ -148,8 +142,9 @@ creates = "/usr/bin/pnpm"      # これか unless、only_if がないとエラ�
 | 機能 | 案 |
 | --- | --- |
 | 変数 | `{{名前}}`。`[vars]` < ロール < ホスト < コマンドラインの `--set` の順に強い。未定義はエラー。`arch`、`distro`、`version`、`codename` は対象から入る。シェルの `${...}` とぶつからない形にした |
+| CPU ごとの値 | 変数の値や `sha256` に `{ amd64 = "...", arm64 = "..." }` と書くと、対象に合うほうを使う。`vars` は 1 つの `step` にも書ける |
 | 条件 | `when` に、対象の事実か変数との一致だけ。`{ arch = "amd64" }`、`{ version = ["24.04", "26.04"] }`。式は書けない |
-| 繰り返し | 構文は持たない。`packages` などは配列で書ける |
+| 繰り返し | `each` に書いた値ごとに、その `step` を繰り返す。値は文字列か表（`{{item.name}}`）。入れ子にはできない。検査の時点で全部展開できる |
 | ホストの違い | `roles`、`vars`、`tags`。1 人だけの違いや顧客のホストは `puyrig.local.toml`（puyvisor と同じ形、`.gitignore` に入れる） |
 | ファイルのひな形 | `template = true` のファイルだけ `{{名前}}` を置き換える |
 
@@ -181,7 +176,7 @@ Puy の TOML は、構文の間違いには行番号を付けるが、未知の�
 | 失敗したダウンロードが空のファイルを残す | 隣に一時ファイルで落とし、SHA-256 を照合してから名前を変える |
 | URL の版を上げても更新されない | 有無でなくハッシュで比べる。展開したものは、元の書庫と展開後のハッシュを記録して比べる |
 | ハッシュが決まらない URL（ngrok の `stable`） | `sha256` がなければエラー。承知のうえなら `unpinned = true` と書き、あれば飛ばす |
-| `gpg --dearmor` が 2 回目に失敗する | 使わない。Google、NodeSource、Docker、deadsnakes の鍵はどれもテキスト形式で配られ、`Signed-By` にそのまま指定できる［確認: 4 つの形式と、Docker の鍵での `apt-get update`］。`gpg` も要らない |
+| `gpg --dearmor` が 2 回目に失敗する | 使わない。鍵がテキスト形式なら、`Signed-By` にそのまま指定できる［確認: Docker と PPA］。対象に `gpg` も要らない。バイナリ形式の鍵は、拡張子を変えてそのまま置く［推測］ |
 | `libz-dev` が未導入に見える | `dpkg-query` の `Provides` も見る。`zlib1g-dev` から引けた［確認］ |
 | 再起動の前に失敗すると、次回は再起動されない | 下の「再起動」 |
 | 条件を書き忘れたコマンド | 設定の検査でエラー。毎回動かしたいときは `always = true` と書かせ、結果にも「毎回実行」と出す |
@@ -211,19 +206,38 @@ Puy の TOML は、構文の間違いには行番号を付けるが、未知の�
 `state = "absent"` と書いた項目を消す。`step` を設定から消しても、対象のものは消えない（README に明記する）。自動で消すと、手で入れたものや
 ほかの人の設定まで巻き込むおそれがある。`user` を消してもホームは残す。「前回あって今はない項目」の警告は後に回す。
 
-### 最初の版の項目
+## 5. 項目
 
-`packages`（`debconf` を含む）、`apt_repository`、`file`、`directory`、`link`、`download`（展開を含む）、`service`、`user`、`group`、
-`timezone`、`locale`、`command` / `shell`。
+**選んだ案: 汎用の項目だけを持つ。項目にないことは `command` で書き、よく使う組み合わせはロールにする。**
 
-- **debconf は `packages` の一部にする**。値はパスワードだと `debconf-show` で伏せられ、今の値と比べられない［確認］。一方、効くのは
-  導入の前だけなので、「未導入なら設定してから入れる」とすれば比べなくて済む。MySQL の root のパスワードは 24.04 でもこの方法で
-  設定できた［確認］
-- **タイムゾーンとロケールは専用にする**。任意のコマンドでも書けるが、条件（`/etc/localtime` のリンク先など）を毎回書くことになる
+| 分類 | 項目 | 働き |
+| --- | --- | --- |
+| ファイル | `file` | 中身、所有者、権限。`source` か `content`。ひな形にもできる |
+| | `block` | 既存のファイルの中に、印で囲んだ数行を保つ（`/etc/hosts` など） |
+| | `directory` | フォルダ。`source` があれば中身ごと送る |
+| | `link` | シンボリックリンク |
+| | `download` | URL から。ハッシュの照合、書庫の展開 |
+| apt | `apt` | パッケージ。仮想パッケージも可。`debconf` で答えを先に渡せる |
+| | `apt_repository` | 外部のリポジトリと署名鍵 |
+| | `ppa` | Launchpad の PPA（Ubuntu だけ） |
+| システム | `service` | systemd のユニットの起動、自動起動、再起動 |
+| | `user`、`group` | 所属するグループ、SSH の公開鍵 |
+| | `timezone`、`locale` | |
+| 任意 | `command`、`shell` | 条件付きの任意のコマンド |
+
+- **apt の項目は、名前から apt とわかるようにする**。`packages` のように OS をまたぐ名前にしても、パッケージ名が OS ごとに違うので
+  結局は使い分けになる。`dnf` などは、後から並べて足せる
+- **PPA は `add-apt-repository` を使わない**。鍵を Launchpad から取り、`.sources` ファイルを置く。`software-properties-common` を
+  入れなくて済み、比べるのもファイルだけになる。24.04 でこの形の PPA を足し、パッケージを入れられた［確認］。Debian に使うと、何も
+  変えないうちに止まる
+- **`debconf` は `apt` の一部にする**。パスワードの値は `debconf-show` で伏せられ、今の値と比べられない［確認］。効くのは導入の前だけなので、
+  「未導入なら設定してから入れる」とすれば比べなくて済む
+- **pip、npm、uv、snap などの専用の項目は、最初は作らない**。「入っているか」を調べるコマンドがあれば、`shell` と `unless` で書ける。
+  何度も書くことになったものから項目にする
+- `cron`、`sysctl`、`logrotate`、systemd のユニットは、`*.d/` などに置く `file` で書ける
 - パッケージの版の固定と「常に最新」は後に回す。既にある設定ファイルは残す（`--force-confold`）
-- 「ファイルの中の 1 行だけ」を変える項目は持たない。`*.d/` に別ファイルで置くことを勧める
 
-## 5. 状態の宣言と名前付きの作業
+## 6. 状態の宣言と名前付きの作業
 
 **選んだ案: どちらも `[[step]]` の並び。置き場所と、守る約束だけが違う。**
 
@@ -232,25 +246,31 @@ Puy の TOML は、構文の間違いには行番号を付けるが、未知の�
 | 実行 | `puyrig apply` | `puyrig run NAME` |
 | 約束 | 2 回目は「変更なし」 | 呼ぶたびに実行してよい |
 | 条件のないコマンド | エラー | 書ける |
-| 専用の項目 | なし | `restart = "nginx"`、`hosts`、`serial` |
+| 作業だけに書けるもの | なし | `restart = "nginx"`、`hosts`、`serial`、手元のコマンド `[[local]]` |
 
 ```toml
 # tasks/deploy.toml
 hosts = ["tag:web"]
 serial = 1                     # 1 台ずつ。失敗したら残りには進まない
 
+[[local]]                      # つなぐ前に、手元で 1 回だけ
+command = ["npm", "run", "build"]
+
 [[step]]
-shell = "git pull --ff-only && npm ci"
-dir = "/srv/app"
-run_as = "app"
+directory = "/srv/app"
+source = "dist"
+owner = "app"
 
 [[step]]
 restart = "app"
 ```
 
+手元でビルドして送る形も、`[[local]]` なしでサーバーの側で `git pull` する形も書ける。`[[local]]` を最初にだけ許すのは、接続を 1 回に
+保つため。
+
 小さな設定では、`puyrig.toml` に直接 `[[step]]` を書ける。ファイル 1 つで済み、puyvisor から使うときに向く。
 
-## 6. コマンド
+## 7. コマンド
 
 | コマンド | 働き |
 | --- | --- |
@@ -272,13 +292,13 @@ restart = "app"
 わからない。推測で埋めず「前の項目の後で決まる」と示す。`unless` と `only_if` のコマンドは `plan` でも実行するので、何も変えない
 ものを書く約束にする。
 
-## 7. 複数台
+## 8. 複数台
 
 - 既定で 5 台まで並列。出力はホストごとにまとめ、最後に台数と結果の表を出す
 - 失敗した項目でそのホストは止まり、ほかのホストは続ける。`serial` のある作業は、失敗したら残りに進まない
-- 失敗の表示には、項目の場所（`roles/dev.toml:23`）、実行した内容、出力の終わり、次にすることを入れる
+- 失敗の表示には、項目の場所（`roles/web.toml:23`）、実行した内容、出力の終わり、次にすることを入れる
 
-## 8. sudo と秘密
+## 9. sudo と秘密
 
 - 既定では、ログインしたユーザーから `sudo` で root になって動く。root で入るなら `sudo` は使わない。項目ごとの `run_as` で、ほかの
   ユーザーとして実行できる
@@ -288,9 +308,9 @@ restart = "app"
 
 ```toml
 [secrets]
-mysql_root = { env = "MYSQL_ROOT_PASSWORD" }
+db_password = { env = "DB_PASSWORD" }
 api_token = { command = ["op", "read", "op://dev/api/token"] }
-db = { file = "secrets/db.txt" }       # .gitignore に入れる
+tls_key = { file = "secrets/tls.key" } # .gitignore に入れる
 other = { prompt = true }
 ```
 
@@ -299,21 +319,21 @@ other = { prompt = true }
 - 出力は、子プロセスのものも含めて値を `***` に置き換える。秘密を含むファイルの差分は「変わる」とだけ出す
 - 残る弱点: base64 などに形を変えた値は隠せない
 
-## 9. puyvisor から使う
+## 10. puyvisor から使う
 
 `puyvisor.toml` の `copy` と `provision` で足り、puyvisor の変更は要らない。
 
 ```toml
-[vms.dev]
+[vms.web]
 image = "ubuntu-24.04"
 copy = ["./provision:provision"]             # `puyrig bundle provision` で作ったもの
 provision = "cd provision && sudo ./apply"   # CPU に合う実行ファイルを選んで動かす
 ```
 
 `puyrig bundle` は、Windows や macOS の利用者が Linux 用の実行ファイルを用意する手間をなくすためのもの。VM を作った後は、
-`puyrig apply box`（`ssh = "puyvisor-box"`）でもよい。
+`puyrig apply web`（`ssh = "puyvisor-web"`）でもよい。
 
-## 10. 要件について気付いたこと
+## 11. 要件について気付いたこと
 
 1. **puyvisor の口は実装済み**。依頼では未実装とあるが、main に `puyvisor.toml`、`up`、`provision` が入っている（puyvisor の #34、
    決定 28〜30。課題 002 のファイルは消えている）
@@ -321,47 +341,32 @@ provision = "cd provision && sudo ./apply"   # CPU に合う実行ファイル�
 3. **「続きから収束」は、途中の項目から再開することではない**と読んだ。毎回最初から確認し、済んだものを飛ばす
 4. **Debian の合格条件がない**。24.04 の合格条件とは別に、Debian 12 と 13 で各項目を 2 回実行するテストを通してから「対応」と書く
 
-### Vagrantfile を 24.04 に移すとき
-
-| 元の内容 | 24.04 で |
-| --- | --- |
-| Python 3.8、3.9 | サポート終了（2024-10、2025-10）。deadsnakes には残っている［確認］ |
-| Python 3.10 | 2026-10 にサポート終了 |
-| Python 3.11 | deadsnakes にある（2027-10 まで）［確認］ |
-| Python 3.12 | Ubuntu のもの。deadsnakes の noble 用にはない［確認］ |
-| Python 3.13、3.14、3.15 | deadsnakes にある。amd64 と arm64 の両方［確認］ |
-| Node.js 20 | 2026-04 に終了。24（2028-04 まで）か 26（2029-04 まで） |
-| `google-cloud-sdk-*` | `google-cloud-cli-*` に改名。古い名前はもうない［確認］。`cloud-build-local` は amd64 だけ［確認］ |
-| Cloud SQL Proxy 2.11.0 | arm64 もある［確認］。ハッシュを書き、版を上げられる形にする |
-| `libz-dev` ほか | 残りのパッケージはすべて 24.04 にある（amd64）［確認］ |
-| `private_network`、メモリ、ディスク | puyvisor の側。puyrig では扱わない |
-| ユーザー `vagrant` | 変数 `login` にする |
-
-## 11. 範囲
+## 12. 範囲
 
 **最初の版**: 上に書いたもの全部。
 
 **後に回す**: 「前回あって今はない項目」の警告、版の固定、暗号化した秘密のファイル、クラウドからのホスト一覧の取得、ロールの配布、
-手元で動く項目（ビルドして送るなど）、`apply` の前の確認、Debian と Ubuntu 以外。
+pip や npm などの専用の項目、`apply` の前の確認、Debian と Ubuntu 以外。
 
 **作らない**: 常駐するエージェント、式のある設定の言語、SSH の実装。
 
 ### 進める順
 
-1. 土台: 設定の読み込みと検査、`check`、`--local` の `plan` / `apply`、`file`、`directory`、`link`、`command`
-2. 合格条件の項目: 残り全部。使い捨ての Ubuntu 24.04 で、Vagrantfile 相当を 2 回実行する
+1. 土台: 設定の読み込みと検査、`check`、`--local` の `plan` / `apply`、ファイルの項目、`command`
+2. 残りの項目。項目ごとに 2 回実行するテストを付け、最後に[最初の例](dev-environment.md)を通す
 3. SSH: 送付、sudo、複数台、秘密
 4. 作業: `run`、`serial`
 5. `bundle`、インストール用のスクリプト、リリース
 
 SSH を 3 番目にするのは、方式の危ないところを試作で確かめ済みで、`--local` の上にそのまま載るため。
 
-## 12. リポジトリの形とテスト
+## 13. リポジトリの形とテスト
 
 puyvisor にそろえる。
 
 ```
 bin/puyrig.pas                 src/Puyrig.*.pas            tests/Puyrig.*_test.pas
+examples/                      （そのまま動く設定の例。e2e でも使う）
 docs/design.md                 docs/reports/               docs/todo/
 install.sh, install.ps1        tests/e2e.sh                CLAUDE.md, README.md（英語）
 ```
@@ -377,7 +382,7 @@ install.sh, install.ps1        tests/e2e.sh                CLAUDE.md, README.md�
 ## 確かめた方法と、まだ確かめていないこと
 
 使い捨てのコンテナ（Ubuntu 24.04、26.04、Debian 13）と Puy 0.4.0 の試作で確かめた。**実際の VM やサーバーではまだ試していない。**
-パッケージの有無は、各リポジトリの一覧を直接読んだ。サポート期限は endoflife.date による。linux-arm64 の実行ファイルは、QEMU の
+linux-arm64 の実行ファイルは、QEMU の
 ユーザーモードで最小のものが動いた。
 
 まだ確かめていないこと:

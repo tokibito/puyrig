@@ -7,10 +7,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -n "${CI:-}" ] || { echo 'only for CI, as it changes this computer'; exit 1; }
-# Paths for WSL are none to translate
-export MSYS_NO_PATHCONV=1 WSL_UTF8=1
+./build.sh "" dist/puyrig.exe
 program=$PWD/dist/puyrig.exe
-./build.sh "" "$program"
+# From here on: paths for WSL are none to translate
+export MSYS_NO_PATHCONV=1 WSL_UTF8=1
 
 distribution=Ubuntu-24.04
 wsl.exe --install "$distribution" --no-launch --web-download
@@ -53,7 +53,6 @@ ssh = "ssh://lock@127.0.0.1:2222"
 roles = ["demo"]
 EOF
 sed -i '/^hosts = /d' tasks/look.toml
-# cmd has no `mkdir -p`; sh comes with Git
 export DEMO_SECRET=pa55-from-env
 
 expect() { # CODE TEXT ARGUMENT...

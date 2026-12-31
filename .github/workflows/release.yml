@@ -66,13 +66,16 @@ jobs:
               tar czf "dist/$name.tar.gz" -C dist "$name"
             fi
           done
-          ls -l dist
+          # What is tried below is what gets published, with these
+          cd dist
+          sha256sum puyrig-*.tar.gz puyrig-*.zip | tee SHA256SUMS
       - uses: actions/upload-artifact@v7
         with:
           name: archives
           path: |
             dist/*.tar.gz
             dist/*.zip
+            dist/SHA256SUMS
           if-no-files-found: error
 
   try:
@@ -95,10 +98,6 @@ jobs:
         with:
           name: archives
           path: releases/latest/download
-      - name: Make the hashes
-        run: |
-          cd releases/latest/download
-          if command -v sha256sum > /dev/null; then sha256sum puyrig-*; else shasum -a 256 puyrig-*; fi > SHA256SUMS
       - name: Install
         if: runner.os != 'Windows'
         run: |
@@ -137,8 +136,7 @@ jobs:
       - name: Publish
         run: |
           cd assets
-          sha256sum puyrig-* > SHA256SUMS
-          cat SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
           # It is there already when the tag was made with a release on the web, or in a second try
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" --clobber -- *

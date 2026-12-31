@@ -1,7 +1,7 @@
 # puyrig の設計
 
 > 状態: 2026-12-31 に合意し、実装中。できているのは、設定の検査、`--local` の `plan` と `apply`、5 章の項目すべて、SSH での複数台への
-> 実行、秘密と sudo のパスワード。残りは [todo](todo/README.md) にある。実装しながら変えたことは [DECISIONS.md](reports/DECISIONS.md) に書き、
+> 実行、秘密と sudo のパスワード、名前付きの作業。残りは [todo](todo/README.md) にある。実装しながら変えたことは [DECISIONS.md](reports/DECISIONS.md) に書き、
 > ここも直す。
 
 サーバーのあるべき状態を TOML に書くと、SSH の先または手元のマシンをそれに合わせる**汎用の**道具。Puy 0.4.0 の標準機能だけで書く。
@@ -232,9 +232,9 @@ creates = "/etc/letsencrypt/live/{{domain}}"   # これか unless、only_if が�
 
 | 機能 | 案 |
 | --- | --- |
-| 変数 | `{{名前}}`。ロール < `[vars]` < ホスト < コマンドラインの `--set` の順に強い。`step` の `vars` はそのどれよりも強い。未定義はエラー。`os`、`arch`、`distro`、`version`、`codename` は対象から入る。シェルの `${...}` とぶつからない形にした |
+| 変数 | `{{名前}}`。ロール < `[vars]` < ホスト < コマンドラインの `--set` の順に強い。`step` の `vars` はそのどれよりも強い。未定義はエラー。`os`、`arch`、`distro`、`distro_version`、`codename` は対象から入る。シェルの `${...}` とぶつからない形にした |
 | CPU ごとの値 | 変数の値や `sha256` に `{ amd64 = "...", arm64 = "..." }` と書くと、対象に合うほうを使う。`vars` は 1 つの `step` にも書ける |
-| 条件 | `when` に、対象の事実か変数との一致だけ。`{ arch = "amd64" }`、`{ version = ["24.04", "26.04"] }`。式は書けない |
+| 条件 | `when` に、対象の事実か変数との一致だけ。`{ arch = "amd64" }`、`{ distro_version = ["24.04", "26.04"] }`。式は書けない |
 | 繰り返し | `each` に書いた値ごとに、その `step` を繰り返す。値は文字列か表（`{{item.name}}`）。入れ子にはできない。検査の時点で全部展開できる |
 | ホストの違い | `roles`、`vars`、`tags`。`host` には、そのホストの名前が入る。1 人だけの違いや顧客のホストは `puyrig.local.toml`（puyvisor と同じ形、`.gitignore` に入れる） |
 | ファイルのひな形 | `template = true` のファイルだけ `{{名前}}` を置き換える |

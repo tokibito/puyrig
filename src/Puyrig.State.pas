@@ -19,6 +19,7 @@ type
     constructor Create(const Path: string);
     // Empty for one that is not there
     function Get(const Key: string): string;
+    function Keys: TArray<string>;
     // Writes the file at once, so that a later failure takes nothing away
     procedure Put(const Key, Value: string);
   end;
@@ -56,6 +57,14 @@ begin
   var Value := FValues.GetValue(Key);
   if Value is TJSONString then
     Result := Value.Value;
+end;
+
+function TState.Keys: TArray<string>;
+begin
+  Load;
+  Result := nil;
+  for var Pair in FValues do
+    Result := Result + [Pair.JsonString.Value];
 end;
 
 procedure TState.Put(const Key, Value: string);

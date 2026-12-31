@@ -428,6 +428,109 @@ begin
 end;
 
 [Test]
+procedure ReadsTasks;
+begin
+  var Folder := TFolder.Create;
+  TDirectory.CreateDirectory(TPath.Combine(Folder.Path, 'tasks'));
+  Folder.Write(
+    'puyrig.toml',
+    '''
+    [hosts.a]
+    tags = ["web"]
+    vars = { place = "of a" }
+    [hosts.b]
+    [[step]]
+    link = "/main"
+    target = "/"
+    '''
+  );
+  Folder.Write(
+    'tasks/deploy.toml',
+    '''
+    hosts = ["tag:web"]
+    serial = 1
+    [vars]
+    version = "1"
+
+    [[local]]
+    command = ["build", "{{version}}"]
+
+    [[step]]
+    directory = "/srv/{{place}}"
+    source = "not-there-yet"
+
+    [[step]]
+    shell = "echo {{version}} {{host}}"
+
+    [[step]]
+    restart = "app"
+    '''
+  );
+  Assert(Folder.Problems = '', Folder.Problems);
+  var Project := TProject.Create(Folder.Path);
+  var Task := Project.FindTask('deploy');
+  Assert((Task.Serial = 1) and (Length(Project.ChooseHosts(Task.HostNames)) = 1));
+  Assert(Project.SetVariable('version', '2'));
+  var Platform := TSomeTarget.Create;
+  Platform.Arch := 'amd64';
+  Platform.Host := 'a';
+  var Target := TTarget.Create;
+  Target.Platform := Platform;
+  Target.ProjectDirectory := Project.Directory;
+  var Problems := TProblems.Create;
+  Assert(Titles(Project.LocalStepsOf(Task, Target, Problems)) = 'command build 2;');
+  // When it is time to send it, it has to be there. The steps for all hosts are not part of a task
+  var Host := Project.FindHost('a');
+  Project.StepsFor(nil, Host.Variables, Target, Problems, Task);
+  Assert(string.Join('', Problems.Texts).Contains('tasks/deploy.toml:11: `source`: there is no'));
+  Folder.Write('not-there-yet', '');
+  TFile.Delete(TPath.Combine(Folder.Path, 'not-there-yet'));
+  TDirectory.CreateDirectory(TPath.Combine(Folder.Path, 'not-there-yet'));
+  Problems := TProblems.Create;
+  Target.Needs := TNeeds.Create;
+  var Expected := 'directory /srv/of a;shell echo 2 a;restart app.service;';
+  Assert(Titles(Project.StepsFor(nil, Host.Variables, Target, Problems, Task)) = Expected);
+  // The other end knows that it is a task, too
+  var Roles: TArray<string>;
+  var There := TProject.Unpack(Project.Pack(Host, Target.Needs, nil, Task), Folder.Path, Roles);
+  Assert(Titles(There.StepsFor(Roles, nil, Target, Problems)) = Expected);
+  Assert(Length(Problems.Texts) = 0, string.Join(#10, Problems.Texts));
+end;
+
+[Test]
+procedure NamesWhatIsWrongWithTasks;
+begin
+  var Folder := TFolder.Create;
+  TDirectory.CreateDirectory(TPath.Combine(Folder.Path, 'tasks'));
+  Folder.Write('puyrig.toml', '[[step]]'#10'restart = "x"');
+  Folder.Write(
+    'tasks/t.toml',
+    '''
+    hosts = ["nobody"]
+    serial = "1"
+    [[local]]
+    file = "/x"
+    content = ""
+    [[local]]
+    shell = "{{arch}}"
+    [[local]]
+    shell = "x"
+    dir = "../x"
+    '''
+  );
+  var Found := Folder.Problems;
+  for var Problem in [
+    'puyrig.toml:2: `restart`: only in a task',
+    'tasks/t.toml:1: `hosts`: there is no host `nobody`',
+    'tasks/t.toml:2: `serial`: use a number',
+    'tasks/t.toml:3: [[local]] takes only `command` and `shell`',
+    'tasks/t.toml:7: `shell`: `{{arch}}` is about a target',
+    'tasks/t.toml:10: `dir`: a directory of the project'
+  ] do
+    Assert(Found.Contains(Problem), Problem + #10 + Found);
+end;
+
+[Test]
 procedure RefusesStepsThatFight;
 begin
   var Two := '[[step]]'#10'file = "/etc/x"'#10'content = "a"'#10'[[step]]'#10;

@@ -199,7 +199,7 @@ begin
           );
       end;
       Inc(Result.Changed);
-      PrintStep(Show, 'changed', Step, Difference.Changes + [Difference.Diff]);
+      PrintStep(Show, 'changed', Step, Difference.Changes + [Difference.Diff, Step.Output]);
     except
       // Of puyrig, of files and of programs that cannot start. Others are mistakes in puyrig, or
       // Ctrl+C

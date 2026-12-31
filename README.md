@@ -97,6 +97,7 @@ There are [examples](examples): [hosts](examples/hosts) through SSH, [files](exa
 | --- | --- |
 | `puyrig.toml` | `[vars]`, `[secrets]`, `[sudo]`, `[hosts.NAME]`, and `[[step]]` for all hosts |
 | `puyrig.local.toml` | `[vars]`, `[secrets]` and `[hosts.NAME]` that only you have; add it to `.gitignore` |
+| `tasks/NAME.toml` | a task for `puyrig run NAME` |
 | `roles/NAME.toml` | `[vars]` and `[[step]]` of a role, for the hosts that name it, or `apply --local NAME` |
 
 Steps run in the order in which they are written, those of `puyrig.toml` first. puyrig stops at the first that fails; correct the cause
@@ -149,13 +150,49 @@ service restarts and an archive is unpacked once more. The output of the last `a
 ### Variables and conditions
 
 - `{{name}}` stands for a variable, in all texts and in files with `template = true`. `{{` with anything but a name stays as it is.
-- The target adds `os`, `family` (`debian`), `distro` (`ubuntu`), `version` (`24.04`), `codename` (`noble`), `arch` (`amd64` or
+- The target adds `os`, `family` (`debian`), `distro` (`ubuntu`), `distro_version` (`24.04`), `codename` (`noble`), `arch` (`amd64` or
   `arm64`) and `host`, the name in the project.
 - The strongest value counts: `--set NAME=VALUE`, then the host, `puyrig.local.toml`, `puyrig.toml`, and last the role. `vars` in a step
   are stronger than all of these.
 - `{ amd64 = "x86_64", arm64 = "aarch64" }` as a value takes the one for the target.
-- `when = { distro = "ubuntu", version = ["22.04", "24.04"] }` leaves the step out where this is not so.
+- `when = { distro = "ubuntu", distro_version = ["22.04", "24.04"] }` leaves the step out where this is not so.
 - `each = ["a", "b"]` repeats a step with `{{item}}`; with tables such as `{ name = "a" }`, use `{{item.name}}`.
+
+### Tasks
+
+What is to happen each time, such as a deployment, goes to `tasks/NAME.toml`:
+
+```toml
+# tasks/deploy.toml
+hosts = ["tag:web"]             # names of hosts or tag:NAME
+serial = 1                      # so many at the same time, and an end at the first failure
+
+[vars]
+version = "main"
+
+[[local]]                       # on this computer, once, before any server
+command = ["npm", "run", "build"]
+
+[[step]]
+directory = "/srv/app"
+source = "dist"
+owner = "app"
+
+[[step]]
+restart = "app"
+```
+
+```
+puyrig run deploy                       # on all of its hosts
+puyrig run deploy web1 --set version=2  # on one of them
+puyrig run deploy --plan                # only show it
+```
+
+- The steps are those of the roles, but commands need no condition, and their output is shown. `start`, `stop`, `restart` and `reload`
+  of a service are only for tasks. The steps in `puyrig.toml` are not part of a task.
+- `[[local]]` takes `command` and `shell`, with `dir` in the project, `env` and `stdin`. When one fails, no server is touched. What it
+  makes may be the `source` of a step.
+- `--local` runs the task on this computer instead of hosts.
 
 ### Secrets
 
@@ -187,7 +224,7 @@ does not keep them. With `sudo puyrig ... --local`, use `sudo --preserve-env=DB_
 puy fmt
 puy test
 tests/e2e.sh                # sets up containers; needs Docker
-tests/e2e-ssh.sh            # several containers through SSH
+tests/e2e-ssh.sh            # several containers through SSH, and tasks
 tests/e2e-system.sh         # the same with systemd, packages and services
 tests/e2e-dev.sh            # examples/dev in a real virtual machine; needs KVM and puyvisor
 ```

@@ -35,7 +35,15 @@ type
   end;
 
 const
-  FactNames: TArray<string> = ['os', 'family', 'distro', 'version', 'codename', 'arch', 'host'];
+  FactNames: TArray<string> = [
+    'os',
+    'family',
+    'distro',
+    'distro_version',
+    'codename',
+    'arch',
+    'host'
+  ];
   Architectures: TArray<string> = ['amd64', 'arm64'];
 
 // Name is one of FactNames
@@ -52,7 +60,7 @@ begin
     'os': Result := Facts.Os;
     'family': Result := Facts.Family;
     'distro': Result := Facts.Distro;
-    'version': Result := Facts.Version;
+    'distro_version': Result := Facts.Version;
     'codename': Result := Facts.Codename;
     'arch': Result := Facts.Arch;
     'host': Result := Facts.Host;

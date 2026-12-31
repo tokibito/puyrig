@@ -67,6 +67,8 @@ type
   public
     Project: TProject;
     Mode: TMode;
+    // nil for the roles of the hosts
+    Task: TRole;
     Transport: ITransport;
     Programs: TPrograms;
     Passwords: TSudoPasswords;
@@ -609,13 +611,13 @@ begin
             Target.ProjectDirectory := Project.Directory;
             Target.Needs := TNeeds.Create;
             var Problems := TProblems.Create;
-            Project.StepsFor(Host.Roles, Host.Variables, Target, Problems);
+            Project.StepsFor(Host.Roles, Host.Variables, Target, Problems, Task);
             if Length(Problems.Texts) > 0 then
               raise EPuyrig.Create(string.Join(#10, Problems.Texts));
             var Values: TArray<string> := nil;
             for var Name in Target.Needs.Secrets do
               Values := Values + [Project.Secrets.Value(Name, Host.Name)];
-            var Text := TEncoding.UTF8.GetBytes(Project.Pack(Host, Target.Needs, Values));
+            var Text := TEncoding.UTF8.GetBytes(Project.Pack(Host, Target.Needs, Values, Task));
             var Archive := ArchiveFor(Target.Needs.Files);
             var Order := TJSONObject.Create;
             Order.AddPair('mode', IfThen(Mode = TMode.Apply, 'apply', 'plan'));

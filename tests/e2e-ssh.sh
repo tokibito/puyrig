@@ -50,6 +50,23 @@ inside() {
   expect 0 '2 hosts: 2 done' plan tag:sudo --parallel 1
   expect 2 'there is no host `nobox`' plan nobox
 
+  # Tasks: what they say, one after the other, and no further after a failure
+  expect 0 '2 hosts: 2 done' run look
+  for text in 'host = freebox' 'local: changed'; do
+    grep -q "$text" /tmp/log || fail 'the output of the task'
+  done
+  grep -q pa55 /tmp/log && fail 'a secret shows in a task'
+  [ "$(ssh rootbox 'cat /srv/demo/version')" = 1 ] || fail 'what was made here'
+  expect 0 'to change shell' run look rootbox --plan --set version=2
+  [ "$(ssh rootbox 'cat /srv/demo/version')" = 1 ] || fail 'the plan of a task has changed something'
+  expect 0 '3 steps: 0 unchanged, 3 changed' run look rootbox --set version=2
+  [ "$(ssh rootbox 'cat /srv/demo/version')" = 2 ] || fail 'the version'
+  expect 2 'is not one of the hosts in tasks/look.toml' run look lockbox
+  expect 2 'there are: look' run nothing
+  ssh rootbox 'mv /etc/demo.conf /etc/demo.old'
+  expect 1 '1 failed, 1 not tried' run look
+  ssh rootbox 'mv /etc/demo.old /etc/demo.conf'
+
   # Something fails on one of them: the others go on
   ssh rootbox 'rm /etc/demo.conf; mkdir /etc/demo.conf'
   expect 1 '4 hosts: 3 done, 1 failed' apply --all

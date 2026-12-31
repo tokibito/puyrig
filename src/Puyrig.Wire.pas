@@ -130,7 +130,7 @@ begin
   Result.Os := Value.GetValue<string>('os');
   Result.Family := Value.GetValue<string>('family');
   Result.Distro := Value.GetValue<string>('distro');
-  Result.Version := Value.GetValue<string>('version');
+  Result.Version := Value.GetValue<string>('distro_version');
   Result.Codename := Value.GetValue<string>('codename');
   Result.Arch := Value.GetValue<string>('arch');
   Result.Host := Value.GetValue<string>('host');

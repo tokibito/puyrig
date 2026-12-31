@@ -1,0 +1,21 @@
+# puyrig run look
+hosts = ["rootbox", "freebox"]
+serial = 1                     # one after the other, and no further after a failure
+
+[vars]
+version = "1"
+
+# First on this computer, in the directory of the project
+[[local]]
+shell = "mkdir -p dist && echo {{version}} > dist/version"
+
+[[step]]
+directory = "/srv/demo"
+source = "dist"
+
+[[step]]
+shell = "cat /etc/demo.conf"
+
+[[step]]
+shell = "echo the secret is $SECRET"
+env = { SECRET = { secret = "demo" } }

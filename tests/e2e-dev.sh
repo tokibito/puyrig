@@ -17,6 +17,7 @@ fi
 work=$(mktemp -d)
 export PUYVISOR_HOME=$work/home
 trap 'cd "$work" && "$puyvisor" destroy --force > /dev/null 2>&1; rm -rf "$work"' EXIT
+repository=$PWD
 cp "$program" "$work/puyrig"
 cp -r examples/dev "$work/dev"
 cd "$work"
@@ -56,6 +57,13 @@ echo '--- after a restart'
 "$puyvisor" stop puyrig-dev
 "$puyvisor" start puyrig-dev
 guest 'sudo puyrig plan --local dev --project dev --set login=puyvisor --fail-on-change' | tail -3
+# The first example of the README, too
+mkdir readme
+awk '/^```toml$/ { inside = 1; next } /^```$/ && inside { exit } inside' "$repository/README.md" > readme/puyrig.toml
+cat >> readme/puyrig.local.toml <<'EOF'
+[hosts.web1]
+ssh = "puyvisor-puyrig-dev"
+EOF
 echo '--- the same through SSH, as for any other server'
 mkdir bin
 printf '#!/bin/sh\nexec %s -F "%s/ssh_config" "$@"\n' "$(command -v ssh)" "$PUYVISOR_HOME" > bin/ssh
@@ -67,6 +75,11 @@ roles = ["dev"]
 vars = { login = "puyvisor" }
 EOF
 export MYSQL_ROOT_PASSWORD=only-for-this-test
-PATH=$work/bin:$PATH ./puyrig apply --project dev | tee ssh.log | tail -3
+export PATH=$work/bin:$PATH
+./puyrig apply --project dev | tee ssh.log | tail -3
 grep -q '26 steps: 26 unchanged, 0 changed' ssh.log
+./puyrig plan --project readme
+./puyrig apply --project readme
+./puyrig apply --project readme | grep '5 steps: 5 unchanged, 0 changed'
+guest 'curl -s -H "Host: example.com" http://127.0.0.1:8080/' | grep '^hello from example.com$'
 echo 'ok'

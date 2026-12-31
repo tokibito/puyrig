@@ -145,3 +145,22 @@ SSH と一緒に作る予定だったが、`debconf` でパスワードを渡す
 
 `puyrig run deploy db1` のような指定の間違いで、Web のデプロイがデータベースのサーバーに行かないようにするため。`hosts` のない作業では、
 ホストを指定するか `--all` が要る。
+
+## D-27 インストールは puyvisor と同じ形。root のときは `/usr/local/bin`
+
+`install.sh`、`install.ps1` は puyvisor のものを写した。違いは次の 2 つ。
+
+- Linux の arm64 にも対応する
+- root で実行したら `/usr/local/bin` に入れる。サーバー自身で `sudo puyrig apply --local` を使うとき、`sudo` は `~/.local/bin` を
+  探さないため
+
+## D-28 `puyrig bundle` は作らない
+
+設計の 10 章では、puyvisor の VM などに送る一式を書き出すコマンドを考えていた。`install.sh` が VM の中でも使えるので、
+`provision` に 1 行書けば足りる。版をそろえたいときは `PUYRIG_VERSION` を指定する。外に出られないサーバーには、SSH で実行すれば実行ファイルも
+一緒に送られる。必要な場面が出てきたら作る。
+
+## D-29 リリースは、配った後と同じ入れ方で試してから公開する
+
+`v*` のタグで、配布物を作り、5 種類のマシンで `install.sh` か `install.ps1` を通して入れ、SSH の e2e を動かしてから公開する。
+どの配布物も Linux の上でビルドする。macOS のものは Puy が付ける ad-hoc 署名のままにする（puyvisor の決定 21 と同じ）。

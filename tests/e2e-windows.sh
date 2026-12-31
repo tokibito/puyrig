@@ -1,14 +1,19 @@
 #!/bin/bash
 # Sets up an Ubuntu in WSL 2 from Windows through SSH, once with the ssh of Microsoft and once with that of Git.
-# Runs in Git Bash. Changes ~/.ssh and installs a distribution: only for computers that are thrown away, such
+# Runs in Git Bash. $PUYRIG_E2E_PROGRAM is a program to test, relative to the repository, instead of a new build.
+# Changes ~/.ssh and installs a distribution: only for computers that are thrown away, such
 # as those of GitHub.
 # The variables in the single quotes are for WSL
 # shellcheck disable=SC2016
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -n "${CI:-}" ] || { echo 'only for CI, as it changes this computer'; exit 1; }
-./build.sh "" dist/puyrig.exe
-program=$PWD/dist/puyrig.exe
+program=${PUYRIG_E2E_PROGRAM:-}
+if [ -z "$program" ]; then
+  program=dist/puyrig.exe
+  ./build.sh "" "$program"
+fi
+program=$PWD/$program
 # From here on: paths for WSL are none to translate
 export MSYS_NO_PATHCONV=1 WSL_UTF8=1
 

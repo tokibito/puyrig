@@ -1,0 +1,149 @@
+# Builds the archives of a release, and tries them on each system. A tag `v*` also publishes them.
+# On a pull request or by hand they are only kept with the run, for a look before the tag
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - build.sh
+      - install.sh
+      - install.ps1
+      - puy.toml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request makes the run for the one before it useless. Every other run has a group
+# of its own: nothing may stop one that publishes
+concurrency:
+  group: release-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    # Unlike the default `bash -e` it also sets pipefail
+    shell: bash
+
+env:
+  # Keep in step with `toolchain` in puy.toml
+  PUY_VERSION: 0.4.0
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compare the versions
+        run: |
+          package=$(sed -n 's/^version = "\(.*\)"$/\1/p' puy.toml)
+          program=$(sed -n "s/^ *AppVersion = '\(.*\)';$/\1/p" src/Puyrig.Common.pas)
+          echo "puy.toml: $package, AppVersion: $program, ref: $GITHUB_REF"
+          [ -n "$package" ]
+          [ "$package" = "$program" ]
+          [ "$GITHUB_EVENT_NAME" != push ] || [ "$GITHUB_REF_NAME" = "v$package" ]
+      - name: Install Puy
+        run: |
+          curl -fsSL "https://github.com/puy-lang/puy/releases/download/v${PUY_VERSION}/install.sh" | sh
+          echo "$HOME/.puy/bin" >> "$GITHUB_PATH"
+      - name: Build and pack
+        run: |
+          for target in linux-x64 linux-arm64 macos-arm64 macos-x64 windows-x64; do
+            name=puyrig-$target
+            mkdir -p "dist/$name"
+            program=puyrig
+            [ $target != windows-x64 ] || program=puyrig.exe
+            ./build.sh $target "dist/$name/$program"
+            puy licenses --with-text --include-toolchain --target $target > "dist/$name/LICENSES.txt"
+            cp README.md LICENSE "dist/$name/"
+            if [ $target = windows-x64 ]; then
+              (cd dist && zip -qr "$name.zip" "$name")
+            else
+              tar czf "dist/$name.tar.gz" -C dist "$name"
+            fi
+          done
+          ls -l dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: archives
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+
+  try:
+    # The archives as users get them, through the installers
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: linux-x64, test: tests/e2e-ssh.sh }
+          - { os: ubuntu-24.04-arm, target: linux-arm64, test: tests/e2e-ssh.sh }
+          - { os: macos-15, target: macos-arm64, test: tests/e2e-macos.sh }
+          - { os: macos-15-intel, target: macos-x64, test: tests/e2e-macos.sh }
+          - { os: windows-latest, target: windows-x64, test: tests/e2e-windows.sh }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: archives
+          path: releases/latest/download
+      - name: Make the hashes
+        run: |
+          cd releases/latest/download
+          if command -v sha256sum > /dev/null; then sha256sum puyrig-*; else shasum -a 256 puyrig-*; fi > SHA256SUMS
+      - name: Install
+        if: runner.os != 'Windows'
+        run: |
+          PUYRIG_RELEASES_URL="file://$PWD/releases" PUYRIG_INSTALL_DIR="$PWD/dist" PUYRIG_ADD_TO_PATH=0 sh < install.sh
+          [ "${{ runner.os }}" != macOS ] || codesign --verify --strict dist/puyrig
+      - name: Install on Windows
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $env:PUYRIG_RELEASES_URL = "$PWD\releases"
+          $env:PUYRIG_INSTALL_DIR = "$PWD\dist"
+          $env:PUYRIG_ADD_TO_PATH = '0'
+          Get-Content -Raw install.ps1 | Invoke-Expression
+      - name: Try it
+        run: |
+          program=dist/puyrig
+          [ "${{ runner.os }}" != Windows ] || program=dist/puyrig.exe
+          "$program" version
+          PUYRIG_E2E_PROGRAM=$program ${{ matrix.test }}
+
+  publish:
+    if: github.event_name == 'push'
+    needs: try
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: archives
+          path: assets
+      - name: Publish
+        run: |
+          cd assets
+          sha256sum puyrig-* > SHA256SUMS
+          cat SHA256SUMS
+          # It is there already when the tag was made with a release on the web, or in a second try
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" --clobber -- *
+          else
+            options=(--verify-tag --generate-notes --title "$GITHUB_REF_NAME")
+            case $GITHUB_REF_NAME in *-*) options+=(--prerelease) ;; esac
+            gh release create "$GITHUB_REF_NAME" "${options[@]}" -- *
+          fi

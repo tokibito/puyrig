@@ -2,11 +2,16 @@
 # Uses SSH from macOS, as far as that goes without a Linux to set up: to this Mac itself, which puyrig refuses, and
 # then to one that claims to be Linux, up to the start of the program that was sent. Changes ~/.ssh: only for
 # computers that are thrown away, such as those of GitHub.
+# $PUYRIG_E2E_PROGRAM is a program to test, relative to the repository, instead of a new build.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -n "${CI:-}" ] || { echo 'only for CI, as it changes this computer'; exit 1; }
-program=$PWD/dist/puyrig
-./build.sh "" "$program"
+program=${PUYRIG_E2E_PROGRAM:-}
+if [ -z "$program" ]; then
+  program=dist/puyrig
+  ./build.sh "" "$program"
+fi
+program=$PWD/$program
 
 work=$(mktemp -d)
 mkdir -p ~/.ssh "$work/claims"

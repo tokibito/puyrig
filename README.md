@@ -1,52 +1,109 @@
 # puyrig
 
-Brings servers into the state that you describe, one or a hundred at a time, as a single program without anything to install on them. Written in Object Pascal
-([Puy](https://github.com/puy-lang/puy)).
+Brings servers into the state that you describe, one or a hundred at a time, over SSH. It is a single program, and the servers need
+nothing installed beforehand, not even Python.
 
 > [!WARNING]
-> **Under construction.** It works, but there is no release yet, and it has not been used on servers for long.
+> **New.** It is tested on fresh computers, but has not been used on servers for long. Look at `puyrig plan` first.
 
 - You write how things should be, and puyrig finds out what is missing and changes only that. The second run changes nothing.
 - `plan` shows the changes, with the difference of files, before anything happens.
 - Mistakes in the description are found before the first change, with the file and the line.
 - What would change something at every run is an error: a command without a condition, or two steps that undo each other.
 
-## Trying it
+You can use it on Linux, macOS and Windows. The servers are Debian or Ubuntu, on x86_64 or arm64: tried with Debian 12 and 13 and Ubuntu
+24.04, and through SSH also with Ubuntu 26.04.
 
-puyrig sets up Debian and Ubuntu, on x86_64 and arm64. Tried in containers of Debian 12, Debian 13 and Ubuntu 24.04 on both,
-and in a virtual machine of Ubuntu 24.04 on x86_64.
+## Installation
 
-Install Puy 0.4.0 and build the program:
+One line installs the latest [release](https://github.com/tokibito/puyrig/releases) on your computer. Run it again to update.
+
+**Linux and macOS**:
 
 ```
-curl -fsSL https://github.com/puy-lang/puy/releases/download/v0.4.0/install.sh | sh
-./build.sh                      # dist/puyrig, with the programs for the servers in it
+curl -fsSL https://raw.githubusercontent.com/tokibito/puyrig/main/install.sh | sh
 ```
 
-Describe the computer in `puyrig.toml`:
+**Windows**, in PowerShell:
+
+```
+irm https://raw.githubusercontent.com/tokibito/puyrig/main/install.ps1 | iex
+```
+
+- The scripts ([install.sh](install.sh), [install.ps1](install.ps1)) check the hash of the download, and need neither root nor an
+  administrator.
+- The program goes to `~/.local/bin`, and on Windows to `%LOCALAPPDATA%\Programs\puyrig`. If that is not in `PATH`, the script asks whether
+  to add it.
+- `PUYRIG_VERSION` (such as `0.1.0`) and `PUYRIG_INSTALL_DIR` choose another version or folder, and `PUYRIG_SILENT=1` asks nothing. On Linux
+  and macOS, set them for `sh`: `curl ... | PUYRIG_VERSION=0.1.0 sh`.
+
+You need nothing on the servers. Only for a computer that is to set up itself, without SSH, install puyrig there, with `| sudo sh`.
+
+## Getting started
+
+Make a directory with a file `puyrig.toml`, and name a server that you reach with `ssh web1`:
 
 ```toml
 [vars]
 domain = "example.com"
 
-[[step]]
-directory = "/etc/app"
+[hosts.web1]                    # or with an address: ssh = "admin@192.0.2.10"
 
 [[step]]
-file = "/etc/app/app.conf"
-content = "domain = {{domain}}\n"
-mode = "0644"
+apt = ["nginx"]
+
+[[step]]
+file = "/etc/nginx/conf.d/site.conf"
+content = """
+server {
+  listen 8080;
+  server_name {{domain}};
+  root /srv/site;
+}
+"""
+
+[[step]]
+directory = "/srv/site"
+
+[[step]]
+file = "/srv/site/index.html"
+content = "hello from {{domain}}\n"
+
+[[step]]
+service = "nginx"
+enabled = true
+running = true
+restart_on = ["/etc/nginx/conf.d/site.conf"]
 ```
 
 ```
-puyrig check                    # look for mistakes
-sudo puyrig plan --local        # what would change
-sudo puyrig apply --local       # change it
+puyrig check                    # look for mistakes, without a server
+puyrig plan                     # what would change
+puyrig apply                    # change it
+puyrig apply                    # and see that nothing is left to change
 ```
 
-### Servers through SSH
+On the computer itself, use `sudo puyrig plan --local` and `sudo puyrig apply --local`. There are [examples](examples):
+[hosts](examples/hosts) through SSH, [files](examples/files) and commands, a [program of one's own](examples/app) as a service, and a
+[computer for development](examples/dev) with databases, Docker, Python and Node.js.
 
-Add them to `puyrig.toml`, with names of your `~/.ssh/config` or an address:
+To try it without a server, make a virtual machine, for example with [puyvisor](https://github.com/tokibito/puyvisor). To set up all that
+its users make, let `puyvisor.toml` do it:
+
+```toml
+[vms.dev]
+image = "ubuntu-24.04"
+copy = ["./setup:setup"]        # the directory with puyrig.toml
+provision = """
+set -e
+curl -fsSL https://raw.githubusercontent.com/tokibito/puyrig/main/install.sh | sudo sh
+sudo puyrig apply --local --project setup
+"""
+```
+
+## Servers through SSH
+
+The names are those of your `~/.ssh/config`, or have an address:
 
 ```toml
 [hosts.web1]                    # as in `ssh web1`
@@ -88,9 +145,6 @@ password = "sudo"
 
 One server gets the password first, and the others only when that has accepted it. `sudo_password` in a host names another secret, and
 `sudo = false` does without `sudo`.
-
-There are [examples](examples): [hosts](examples/hosts) through SSH, [files](examples/files) and commands, a [program of one's own](examples/app) as a service, and a
-[computer for development](examples/dev) with databases, Docker, Python and Node.js. Try them in a virtual machine, such as one of [puyvisor](https://github.com/tokibito/puyvisor).
 
 ## The project
 
@@ -220,6 +274,13 @@ does not keep them. With `sudo puyrig ... --local`, use `sudo --preserve-env=DB_
 | 4 | `plan --fail-on-change` has found something to change |
 
 ## Development
+
+puyrig is written in Object Pascal ([Puy](https://github.com/puy-lang/puy)). Only to build it you need Puy 0.4.0:
+
+```
+curl -fsSL https://github.com/puy-lang/puy/releases/download/v0.4.0/install.sh | PUY_VERSION=0.4.0 sh
+./build.sh                  # dist/puyrig, with the programs for the servers in it
+```
 
 ```
 puy fmt

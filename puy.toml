@@ -1,6 +1,7 @@
 [package]
 name = "puyrig"
 version = "0.1.0"
+license = "MIT"
 edition = "2027"
 toolchain = "0.4.0"
 resources = ["agents/**"]

@@ -12,6 +12,7 @@ puy fmt                             # format; CI runs `puy fmt --check`
 puy test                            # unit tests; those of steps change only a temporary directory
 puy build puyrig -o dist/puyrig     # quick, but only for --local
 ./build.sh [TARGET] [FILE]          # with the programs for the targets in it, which SSH needs
+tests/install.sh                    # install.sh with a made-up release; tests/install.ps1 on Windows
 tests/e2e.sh [IMAGE...]             # sets up containers with examples/files, twice; needs Docker
 tests/e2e-system.sh [IMAGE...]      # with systemd and examples/app: packages, services, users
 tests/e2e-ssh.sh                    # containers of four systems through SSH
@@ -33,6 +34,8 @@ tests/e2e-dev.sh                    # examples/dev in a virtual machine; needs K
 - A task (`tasks/NAME.toml`) is a role with `IsTask`: its commands need no condition, and it may have `[[local]]` steps and
   `TActionStep`s (`restart` and so on).
 - `State` is what puyrig keeps on the target, only for what cannot be seen there. `Secrets` fetches and hides passwords.
+- `install.sh`, `install.ps1`: users run them straight from `main`, so a merge publishes them at once. The names in the archives come
+  from `.github/workflows/release.yml`; change them together.
 - `examples/`: projects that work as they are. The e2e tests use them.
 - `docs/design.md`: the design, also of what is not built yet. `docs/todo/`: open tasks, one file each.
 - `docs/reports/`: decisions, problems of Puy, and the assessment of Puy.
@@ -50,6 +53,11 @@ tests/e2e-dev.sh                    # examples/dev in a virtual machine; needs K
   `puy help diff <word>` and `puy explain <error code>`.
 - `TCommand.Input` is only for `Output` and `Status`, not for `Spawn`.
 - There is no conditional compilation by system. Check `TOSVersion` at run time.
+
+## Releases
+
+A tag `v*` starts `Release`, which publishes the archives at once. Push one only when the owner has asked for that release. Before that,
+set `version` in `puy.toml` and `AppVersion` in `Common` to the new version.
 
 ## Rules
 

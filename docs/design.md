@@ -1,7 +1,8 @@
 # puyrig の設計
 
 > 状態: 2026-12-31 に合意し、実装中。できているのは、設定の検査、`--local` の `plan` と `apply`、5 章の項目すべて、SSH での複数台への
-> 実行、秘密と sudo のパスワード、名前付きの作業。残りは [todo](todo/README.md) にある。実装しながら変えたことは [DECISIONS.md](reports/DECISIONS.md) に書き、
+> 実行、秘密と sudo のパスワード、名前付きの作業、
+> インストール用のスクリプト。残りは [todo](todo/README.md) にある。実装しながら変えたことは [DECISIONS.md](reports/DECISIONS.md) に書き、
 > ここも直す。
 
 サーバーのあるべき状態を TOML に書くと、SSH の先または手元のマシンをそれに合わせる**汎用の**道具。Puy 0.4.0 の標準機能だけで書く。
@@ -462,7 +463,6 @@ restart = "app"
 | `puyrig apply [HOST...]` | 合わせる |
 | `puyrig run TASK [HOST...]` | 名前付きの作業を実行する |
 | `puyrig hosts` | ホスト、ロール、タグの一覧 |
-| `puyrig bundle DIR` | 対象の中だけで動かす一式（実行ファイル、設定、起動用スクリプト）を書き出す |
 
 - `HOST` には名前か `tag:web`。省くと、ホストが 1 台ならそれ、複数なら `plan` は全部、`apply` は `--all` を求めて止まる
 - `--local [ROLE...]` は、SSH を使わずこのマシンに実行する
@@ -573,34 +573,18 @@ sudo_password = "db_sudo"      # このホストだけ別の秘密
 `puyvisor.toml` の `copy` と `provision` で足り、puyvisor の変更は要らない。
 
 ```toml
-[vms.web]
+[vms.dev]
 image = "ubuntu-24.04"
-copy = ["./provision:provision"]             # `puyrig bundle provision` で作ったもの
-provision = "cd provision && sudo ./apply"   # CPU に合う実行ファイルを選んで動かす
+copy = ["./setup:setup"]                     # puyrig.toml のあるフォルダ
+provision = """
+set -e
+curl -fsSL https://raw.githubusercontent.com/tokibito/puyrig/main/install.sh | sudo sh
+sudo puyrig apply --local --project setup
+"""
 ```
 
-図 3: puyvisor から使うときの流れ。
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor U as 利用者
-    participant C as 手元の puyrig
-    participant V as puyvisor
-    participant A as VM の中の puyrig
-
-    U->>C: puyrig bundle provision
-    C-->>U: 一式（Linux 用の実行ファイル、設定、起動用スクリプト）
-    U->>V: puyvisor up
-    V->>V: VM を作って起動
-    V->>A: 一式を送り、sudo ./apply を実行
-    A->>A: 検査してから、step を順に処理（図 2 と同じ）
-    A-->>V: 終了コード
-    V-->>U: 成功か失敗
-```
-
-`puyrig bundle` は、Windows や macOS の利用者が Linux 用の実行ファイルを用意する手間をなくすためのもの。VM を作った後は、
-`puyrig apply web`（`ssh = "puyvisor-web"`）でもよい。
+VM を作った後は、`puyrig apply dev`（`ssh = "puyvisor-dev"`）でもよい。はじめは一式を書き出す `puyrig bundle` を考えていたが、
+`install.sh` で足りるのでやめた（D-28）。
 
 ## 11. 要件について気付いたこと
 
@@ -627,7 +611,7 @@ pip や npm などの専用の項目、`apply` の前の確認、rpm 系の Linu
 2. 残りの項目。項目ごとに 2 回実行するテストを付け、最後に[最初の例](dev-environment.md)を通す
 3. SSH: 送付、sudo、複数台、秘密
 4. 作業: `run`、`serial`
-5. `bundle`、インストール用のスクリプト、リリース
+5. インストール用のスクリプト、リリース
 
 SSH を 3 番目にするのは、方式の危ないところを試作で確かめ済みで、`--local` の上にそのまま載るため。
 

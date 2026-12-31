@@ -44,7 +44,7 @@
   でも接続は 1 回で済む
 - この流れは、Puy の試作と OpenSSH 9.6 で動いた［確認］。sudo のパスワードなし、あり、間違いの 3 通りと、2 回目に送付を省くこと、
   接続の失敗を試した
-- 対象（Linux）に要るのは `sh`、coreutils、`gzip`、`sudo`（root で入るなら不要）、`apt` だけ
+- 対象（Linux）に要るのは `sh`、coreutils、`gzip`（なければ圧縮せずに送る）、`sudo`（root で入るなら不要）、`apt` だけ
 - 実行ファイルは、対象のログインユーザーの `~/.cache/puyrig/ハッシュ` に置く。手元と対象が必ず同じ版になり、版の食い違いを
   考えなくてよい
 - 手元の実行ファイルに、linux-x64 と linux-arm64 の分を埋め込む。埋め込みは `puy.toml` の `resources` でできる［確認］。
@@ -81,7 +81,8 @@ SSH 以外の経路（コンテナの中での実行、WinRM など）に対応�
 | 対象 | 最初の版 | 将来 |
 | --- | --- | --- |
 | Debian、Ubuntu（x86_64、arm64。systemd のあるもの） | 対応 | |
-| ほかの Linux | 始めに断る | apt の代わりの項目を足す |
+| rpm 系の Linux（RHEL、Rocky、AlmaLinux、Fedora、Amazon Linux 2023。systemd のあるもの） | 始めに断る | **最初に広げる先**。`dnf` の項目を足す |
+| そのほかの Linux（Alpine、Arch など） | 始めに断る | 予定なし |
 | macOS、Windows | 始めに断る | **SSH で入れることを条件に対応する**。使える項目は OS ごとに違ってよい |
 
 操作する側は、最初の版から Linux、macOS、Windows で動かす。
@@ -93,7 +94,25 @@ SSH 以外の経路（コンテナの中での実行、WinRM など）に対応�
 - **OS に触る部分を、項目の判断から分ける**。所有者と権限、サービス、ユーザー、記録の置き場所は、OS ごとのユニットの裏に置く
   （puyvisor の `Platform` と同じ考え方）。判断と再確認の流れは共通にする
 - **起動用スクリプトは、OS の種類ごとに替えられるようにする**。後の流れ（設定を送り、結果を受け取る）は共通にする
-- 対象の事実に、最初から `os`（`linux`、`macos`、`windows`）を入れる
+- 対象の事実に、最初から `os`（`linux`、`macos`、`windows`）と `family`（`debian`、`redhat`）を入れる。`family` は
+  `/etc/os-release` の `ID` と `ID_LIKE` から決める。Fedora は `ID_LIKE` がなく、Amazon Linux は `fedora` なので［確認］、両方を見る
+
+#### rpm 系の Linux
+
+送り方も中での動かし方も Debian 系と同じで、足すのは項目だけで済む見込み。Rocky 9、AlmaLinux 10、Fedora 45、Amazon Linux 2023 の
+コンテナ（x86_64）で、Puy の最小のプログラムが動き、`dnf` でパッケージを入れられた［確認］。
+
+| | Debian 系との違い |
+| --- | --- |
+| パッケージ | `dnf` の項目。入っているかは `rpm -q --whatprovides` でわかり、別名（提供する機能の名前）でも引ける［確認］。`debconf` に当たるものはない |
+| リポジトリ | `dnf_repository` の項目。`/etc/yum.repos.d` の `.repo` ファイルと鍵。PPA に当たる COPR は、要るようになってから |
+| SELinux | 置いたファイルに正しいラベルを付ける（`restorecon`）。付け忘れると、サービスから読めないことがある。enforcing の VM で確かめる |
+| 名前 | 管理者のグループが `wheel`、Apache が `httpd` など。変数か `when = { family = "redhat" }` で分ける |
+| 起動 | Amazon Linux のコンテナには `gzip` がなかった［確認］。なければ圧縮せずに送る |
+
+CentOS 7 や Amazon Linux 2 のような、`dnf` のない古い版は対象にしない。
+
+#### macOS と Windows
 
 OS ごとに見込まれる違い［推測。試していない］:
 
@@ -263,7 +282,7 @@ Puy の TOML は、構文の間違いには行番号を付けるが、未知の�
 | 任意 | `command`、`shell` | 条件付きの任意のコマンド |
 
 - **apt の項目は、名前から apt とわかるようにする**。`packages` のように OS をまたぐ名前にしても、パッケージ名が OS ごとに違うので
-  結局は使い分けになる。`dnf` などは、後から並べて足せる
+  結局は使い分けになる。`dnf` と `dnf_repository` は、後から並べて足す
 - **PPA は `add-apt-repository` を使わない**。鍵を Launchpad から取り、`.sources` ファイルを置く。`software-properties-common` を
   入れなくて済み、比べるのもファイルだけになる。24.04 でこの形の PPA を足し、パッケージを入れられた［確認］。Debian に使うと、何も
   変えないうちに止まる
@@ -383,7 +402,7 @@ provision = "cd provision && sudo ./apply"   # CPU に合う実行ファイル�
 **最初の版**: 上に書いたもの全部。
 
 **後に回す**: 「前回あって今はない項目」の警告、版の固定、暗号化した秘密のファイル、クラウドからのホスト一覧の取得、ロールの配布、
-pip や npm などの専用の項目、`apply` の前の確認、macOS と Windows（SSH で入れるもの）、ほかの Linux。
+pip や npm などの専用の項目、`apply` の前の確認、rpm 系の Linux（この中で最初）、macOS と Windows（SSH で入れるもの）。
 
 **未定**: SSH 以外の経路。
 

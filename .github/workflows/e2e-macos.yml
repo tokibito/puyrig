@@ -1,0 +1,33 @@
+# puyrig on macOS, with SSH as far as it goes without a Linux. By hand: Actions > E2E with macOS > Run workflow
+name: E2E with macOS
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# GitHub gives us only one Mac at a time, and ends a job that waits for one for 15 minutes. So not together
+# with `Release` either
+concurrency:
+  group: e2e-macos
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      # Keep in step with `toolchain` in puy.toml
+      PUY_VERSION: 0.4.0
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Puy
+        shell: bash
+        run: |
+          curl -fsSL "https://github.com/puy-lang/puy/releases/download/v${PUY_VERSION}/install.sh" | sh
+          echo "$HOME/.puy/bin" >> "$GITHUB_PATH"
+      - name: Test the installer
+        run: tests/install.sh
+      - run: puy test
+      - name: Use SSH to this Mac
+        run: tests/e2e-macos.sh

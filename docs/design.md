@@ -278,7 +278,7 @@ Puy の TOML は、構文の間違いには行番号を付けるが、未知の�
 | | `deb` | リポジトリにない `.deb` ファイル。URL か、設定と一緒に置いたファイルから |
 | | `apt_repository` | 外部のリポジトリと署名鍵 |
 | | `ppa` | Launchpad の PPA（Ubuntu だけ） |
-| システム | `service` | systemd のユニットの起動、自動起動、再起動 |
+| システム | `service` | systemd のユニットの登録、起動、自動起動、再起動。下の「systemd」 |
 | | `user`、`group` | 所属するグループ、SSH の公開鍵 |
 | | `timezone`、`locale` | |
 | 任意 | `command`、`shell` | 条件付きの任意のコマンド |
@@ -307,8 +307,50 @@ Puy の TOML は、構文の間違いには行番号を付けるが、未知の�
   「未導入なら設定してから入れる」とすれば比べなくて済む
 - **pip、npm、uv、snap などの専用の項目は、最初は作らない**。「入っているか」を調べるコマンドがあれば、`shell` と `unless` で書ける。
   何度も書くことになったものから項目にする
-- `cron`、`sysctl`、`logrotate`、systemd のユニットは、`*.d/` などに置く `file` で書ける
+- `cron`、`sysctl`、`logrotate` は、`*.d/` などに置く `file` で書ける
 - パッケージの版の固定と「常に最新」は後に回す。既にある設定ファイルは残す（`--force-confold`）
+
+### systemd
+
+登録も状態も `service` 1 つで書く。自作のアプリなら、これだけで登録、自動起動、起動まで済む。
+
+```toml
+[[step]]
+service = "app"                 # 拡張子がなければ .service。タイマーなどは "backup.timer"
+unit = "files/app.service"      # /etc/systemd/system に置く。パッケージのユニットを使うなら書かない
+template = true
+enabled = true
+running = true
+restart_on = ["/etc/app/config.toml"]
+
+[[step]]
+service = "nginx"
+override = "files/nginx-limits.conf"   # 元のユニットは変えず、nginx.service.d に足す
+reload_on = ["/etc/nginx/conf.d/site.conf"]   # 再起動でなく reload で済むもの
+running = true
+
+[[step]]
+service = "backup.service"      # タイマーから呼ばれるだけなので、起動も自動起動も書かない
+unit = "files/backup.service"
+
+[[step]]
+service = "backup.timer"
+unit = "files/backup.timer"
+enabled = true
+running = true
+```
+
+- `unit` と `override` の変更は、`restart_on` に書かなくても再起動の対象にする。`daemon-reload` も自動で行う。要るかどうかは systemd に
+  尋ねる（`NeedDaemonReload`）ので、前回が途中で失敗していても取りこぼさない［確認］
+- 置く前に `systemd-analyze verify` にかける。キーの綴りの間違いや、ないコマンドを見つけられる［確認］
+- **起動した後、少し待ってもう一度状態を見る**。すぐに落ちるサービスでも、`systemctl start` は成功を返し、直後は `active` と
+  出る［確認］。落ちていたら失敗にし、`journalctl` の終わりの行を示す
+- `running = false` は止める、`enabled = false` は自動起動を外す。書かなければ、どちらにも触らない。`masked = true` もある
+- `state = "absent"` は、止めて、自動起動を外してから、ユニットを消す。ファイルだけを消すと、動いたままのプロセスと切れたリンクが
+  残る［確認］。消すのは `/etc/systemd/system` のものだけで、パッケージのユニットは消さない
+- ユーザーごとのユニット（`systemctl --user`）は後に回す
+
+作業（`tasks/`）では、`start`、`stop`、`restart`、`reload` を書ける。どれも、終わった後に同じ方法で状態を確かめる。
 
 ## 6. 状態の宣言と名前付きの作業
 
@@ -319,7 +361,7 @@ Puy の TOML は、構文の間違いには行番号を付けるが、未知の�
 | 実行 | `puyrig apply` | `puyrig run NAME` |
 | 約束 | 2 回目は「変更なし」 | 呼ぶたびに実行してよい |
 | 条件のないコマンド | エラー | 書ける |
-| 作業だけに書けるもの | なし | `restart = "nginx"`、`hosts`、`serial`、手元のコマンド `[[local]]` |
+| 作業だけに書けるもの | なし | `start`、`stop`、`restart`、`reload`（例: `restart = "nginx"`）、`hosts`、`serial`、手元のコマンド `[[local]]` |
 
 ```toml
 # tasks/deploy.toml
@@ -418,7 +460,7 @@ provision = "cd provision && sudo ./apply"   # CPU に合う実行ファイル�
 
 **最初の版**: 上に書いたもの全部。
 
-**後に回す**: 「前回あって今はない項目」の警告、版の固定、暗号化した秘密のファイル、クラウドからのホスト一覧の取得、ロールの配布、
+**後に回す**: 「前回あって今はない項目」の警告、版の固定、ユーザーごとの systemd のユニット、暗号化した秘密のファイル、クラウドからのホスト一覧の取得、ロールの配布、
 pip や npm などの専用の項目、`apply` の前の確認、rpm 系の Linux（この中で最初）、macOS と Windows（SSH で入れるもの）。
 
 **未定**: SSH 以外の経路。
@@ -463,7 +505,7 @@ linux-arm64 の実行ファイルは、QEMU の
 まだ確かめていないこと:
 
 - 本物の arm64 での実行。Windows の `ssh`（Microsoft 版と Git 版）で、標準入力から約 5 MB を送れるか
-- systemd のあるマシンでのサービスの扱い（コンテナに systemd がなかった）
+- 実際のマシンでの systemd の扱い。コンテナの中の systemd 255 では、5 章の［確認］を試した
 - 社内の証明書やプロキシのある環境での、対象からのダウンロード
 - パスワードを画面に出さずに読むこと。Puy に専用の API は見つからず、`TConsole.WithRawMode` で作る見込み
 - `--compress` した実行ファイル。普通は動くが、メモリから実行できない環境では `~/.cache` に展開しようとする。送る分には使わず、gzip にする

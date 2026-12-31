@@ -17,6 +17,8 @@ type
     First: Integer;
     // No new host after so many failures. 0 for no limit
     MaxFailures: Integer;
+    // nil for the roles of the hosts
+    Task: TRole;
   end;
 
   TFleetResult = record
@@ -251,6 +253,7 @@ function SetUpHosts(
 begin
   var Fleet := TFleet.Create;
   Fleet.FErrand := TErrand.Create(Project, Options.Mode, Transport);
+  Fleet.FErrand.Task := Options.Task;
   Fleet.FOptions := Options;
   Fleet.FHosts := Hosts;
   Fleet.FLogs := NewLogs;

@@ -25,6 +25,8 @@ type
     FCreates: string;
     FUnless: string;
     FOnlyIf: string;
+    FIsHere: Boolean;
+    FIsTask: Boolean;
     function Prepare(const Arguments: TArray<string>; const Target: TTarget): TCommand;
     function Succeeds(const Script: string; const Target: TTarget): Boolean;
   public
@@ -192,9 +194,25 @@ begin
       Fields.Wrong('command', 'write the program and its arguments, such as ["make", "install"]');
     Title := 'command ' + FirstLine(string.Join(' ', FArguments));
   end;
-  if Fields.Has('dir') then
-    FDirectory := Fields.PathText('dir');
-  FUser := Fields.Text('run_as');
+  FIsHere := Fields.Scope.IsHere;
+  FIsTask := Fields.Scope.IsTask;
+  if FIsHere then
+  begin
+    // In the project
+    FDirectory := Fields.Text('dir');
+    if TPath.IsPathRooted(FDirectory) or
+        Contains(FDirectory.Replace('\', '/').Split(['/']), '..') then
+      Fields.Wrong('dir', 'a directory of the project, without `..`');
+    FDirectory := Target.FileOf(FDirectory);
+    if Fields.Has('run_as') then
+      Fields.Wrong('run_as', '[[local]] runs as you');
+  end
+  else
+  begin
+    if Fields.Has('dir') then
+      FDirectory := Fields.PathText('dir');
+    FUser := Fields.Text('run_as');
+  end;
   FVariables := Fields.NamedTexts('env');
   FInput := Fields.SecretOrText('stdin');
   if Fields.Has('creates') then
@@ -207,6 +225,8 @@ begin
   var HasCondition := Fields.Has('creates') or Fields.Has('unless') or Fields.Has('only_if');
   if Always and HasCondition then
     Fields.Wrong('always', 'not together with `creates`, `unless` or `only_if`');
+  if FIsTask and not HasCondition then
+    Always := True;
   if not Always and not HasCondition then
     Fields.Wrong(
       '',
@@ -255,7 +275,7 @@ begin
   Result := Default(TDifference);
   if Always then
   begin
-    AddChange(Result, 'run it, as each time');
+    AddChange(Result, IfThen(FIsTask, 'run it', 'run it, as each time'));
     Exit;
   end;
   if (FCreates <> '') and (TFile.Exists(FCreates) or TDirectory.Exists(FCreates)) then
@@ -278,7 +298,12 @@ procedure TCommandStep.Apply(const Target: TTarget);
 begin
   var Run := RunToTheEnd(Prepare(FArguments, Target), ValueOf(FInput, Target));
   if Run.Status.Success then
+  begin
+    // A task may be there just to look at something
+    if FIsTask then
+      Output := Run.Output.TrimRight;
     Exit;
+  end;
   raise EPuyrig.Create(
     'the command failed (' + Run.Status.ToString + ')' +
         IfThen(Run.Output.Trim <> '', #10 + LastLines(Run.Output))

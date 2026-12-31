@@ -1,0 +1,14 @@
+# puyrig run deploy --set version=2
+[vars]
+version = "1"
+
+[[local]]
+shell = "mkdir -p dist && echo hello from version {{version}} > dist/index.html"
+
+[[step]]
+directory = "/srv/app/www"
+source = "dist"
+owner = "app"
+
+[[step]]
+restart = "app"

@@ -38,6 +38,18 @@ type
     function Claim: string; override;
   end;
 
+  // Start, stop, restart or reload in a task
+  TActionStep = class(TStep)
+  private
+    FAction: string;
+    FUnit: string;
+  public
+    constructor Create(const Action: string);
+    procedure Read(const Fields: TFields; const Target: TTarget); override;
+    function Check(const Target: TTarget): TDifference; override;
+    procedure Apply(const Target: TTarget); override;
+  end;
+
 implementation
 
 uses
@@ -129,17 +141,22 @@ begin
       Fields.Wrong(Key, 'write whole paths, from `/`');
 end;
 
-procedure TServiceStep.Read(const Fields: TFields; const Target: TTarget);
+function ReadUnitName(const Fields: TFields; const Key: string): string;
 begin
-  FUnit := Fields.Needed('service');
-  if (FUnit <> '') and not Fields.IsOpen('service') and
-      not TRegEx.IsMatch(FUnit, '^[A-Za-z0-9_][A-Za-z0-9:_.@\\-]*$') then
-    Fields.Wrong('service', '`' + FUnit + '` is not the name of a unit');
+  Result := Fields.Needed(Key);
+  if (Result <> '') and not Fields.IsOpen(Key) and
+      not TRegEx.IsMatch(Result, '^[A-Za-z0-9_][A-Za-z0-9:_.@\\-]*$') then
+    Fields.Wrong(Key, '`' + Result + '` is not the name of a unit');
   if not TRegEx.IsMatch(
-    FUnit,
+    Result,
     '\.(service|socket|timer|mount|automount|path|target|slice|swap)$'
   ) then
-    FUnit := FUnit + '.service';
+    Result := Result + '.service';
+end;
+
+procedure TServiceStep.Read(const Fields: TFields; const Target: TTarget);
+begin
+  FUnit := ReadUnitName(Fields, 'service');
   Title := 'service ' + FUnit;
   FIsAbsent := Fields.Choice('state', ['present', 'absent']) = 'absent';
   if FIsAbsent then
@@ -490,6 +507,52 @@ begin
   // It has read all of them
   Remember(False, Target);
   Remember(True, Target);
+end;
+
+{ TActionStep }
+
+constructor TActionStep.Create(const Action: string);
+begin
+  FAction := Action;
+end;
+
+procedure TActionStep.Read(const Fields: TFields; const Target: TTarget);
+begin
+  FUnit := ReadUnitName(Fields, FAction);
+  Title := FAction + ' ' + FUnit;
+  Always := True;
+  if not Fields.Scope.IsTask then
+    Fields.Wrong(
+      FAction,
+      'only in a task; a role says how a service should be: a step with `service`, and `running`, ' +
+          '`restart_on` or `reload_on`'
+    );
+end;
+
+function TActionStep.Check(const Target: TTarget): TDifference;
+begin
+  Result := Default(TDifference);
+  if StateOf(FUnit).Load = 'not-found' then
+    raise EPuyrig.Create('there is no unit ' + FUnit);
+  AddChange(Result, FAction + ' it');
+end;
+
+procedure TActionStep.Apply(const Target: TTarget);
+begin
+  Control(FAction, FUnit);
+  if FAction = 'stop' then
+    Exit;
+  WaitUntilItRuns(FUnit);
+  // It has read its files, so that the next `apply` does not restart it for them once more
+  for var IsReload in [False, True] do
+  begin
+    if (FAction = 'reload') and not IsReload then
+      Continue;
+    var Start := StateKey(IsReload, FUnit, '');
+    for var Key in Target.State.Keys do
+      if Key.StartsWith(Start) and TFile.Exists(Key.Substring(Length(Start))) then
+        Target.State.Put(Key, HashOfFile(Key.Substring(Length(Start))));
+  end;
 end;
 
 end.

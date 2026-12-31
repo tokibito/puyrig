@@ -104,6 +104,42 @@ type
     Project: string;
   end;
 
+  TRunOptions = record
+    [Positional]
+    [ValueName('TASK')]
+    [Help('the name of one of tasks/NAME.toml')]
+    Task: string;
+    [Positional]
+    [ValueName('HOST')]
+    [Help('names of hosts or tag:NAME, instead of all that the task names')]
+    Host: TArray<string>;
+    [Help('all hosts, for a task that names none')]
+    All: Boolean;
+    [Help('run it on this computer, without SSH')]
+    Local: Boolean;
+    [Help('only show what it would do')]
+    Plan: Boolean;
+    [ArgName('set')]
+    [ValueName('NAME=VALUE')]
+    [Help('another value for a variable (repeatable)')]
+    Values: TArray<string>;
+    [Range(1, 1000)]
+    [ValueName('NUMBER')]
+    [Help('how many hosts at the same time, unless the task has `serial` (default: 20)')]
+    Parallel: Integer;
+    [Range(1, 1000)]
+    [ValueName('NUMBER')]
+    [Help('so many hosts first, and the others only if these are all right')]
+    First: Integer;
+    [Range(1, 1000)]
+    [ValueName('NUMBER')]
+    [Help('begin with no other host after so many failures')]
+    MaxFailures: Integer;
+    [ValueName('DIRECTORY')]
+    [Help('the project, instead of the present directory')]
+    Project: string;
+  end;
+
 const
   DefaultParallel = 20;
   GeneralHelp = '''
@@ -116,6 +152,7 @@ const
       hosts                    list the hosts of the project
       plan [HOST...]           show what `apply` would change; all hosts by default
       apply [HOST...]          change what is not as described; --all for all hosts
+      run TASK [HOST...]       run a task, such as a deployment: tasks/TASK.toml
       plan --local [ROLE...]   the same for this computer, without SSH
       apply --local [ROLE...]
       version                  show the version
@@ -199,6 +236,13 @@ begin
     Result := ' none';
 end;
 
+function SetUpHere(
+  const Project: TProject;
+  const Options: TPlanOptions;
+  Mode: TMode;
+  const Task: TRole
+): Integer; forward;
+
 function SetUpLocal(
   const Project: TProject;
   const Options: TPlanOptions;
@@ -217,13 +261,23 @@ begin
       ExitUsage
     );
 
+  Result := SetUpHere(Project, Options, Mode, nil);
+end;
+
+function SetUpHere(
+  const Project: TProject;
+  const Options: TPlanOptions;
+  Mode: TMode;
+  const Task: TRole
+): Integer;
+begin
   var Target := TTarget.Create;
   Target.Platform := LocalPlatform(GetHostName);
   Target.ProjectDirectory := Project.Directory;
   Target.Secrets := Project.Secrets;
   Target.State := TState.Create(TPath.Combine(Target.Platform.StateDirectory, 'state.json'));
   var Problems := TProblems.Create;
-  var Steps := Project.StepsFor(Options.Name, nil, Target, Problems);
+  var Steps := Project.StepsFor(Options.Name, nil, Target, Problems, Task);
   RefuseProblems(Problems);
 
   var Lock: TFileLock := nil;
@@ -259,30 +313,57 @@ begin
     Result := ExitWouldChange;
 end;
 
-// In the order of the project, each once
 function ChooseHosts(const Project: TProject; const Names: TArray<string>): TArray<THost>;
 begin
+  if Length(Names) = 0 then
+    Exit(Project.Hosts);
+  Result := Project.ChooseHosts(Names);
+  var Unknown := Project.UnknownHost(Names);
+  if Unknown <> '' then
+    raise EUsage.Create(
+      'error: there is no host `' + Unknown + '` in the project; `puyrig hosts` lists them',
+      ExitUsage
+    );
+end;
+
+function Send(
+  const Project: TProject;
+  const Hosts: TArray<THost>;
+  const Options: TPlanOptions;
+  Mode: TMode;
+  const Task: TRole
+): Integer;
+begin
+  var Fleet := Default(TFleetOptions);
+  Fleet.Mode := Mode;
+  Fleet.Task := Task;
+  Fleet.First := Options.First;
+  Fleet.MaxFailures := Options.MaxFailures;
+  Fleet.Parallel := Options.Parallel;
+  if (Task <> nil) and (Task.Serial > 0) then
+  begin
+    Fleet.Parallel := Task.Serial;
+    Fleet.MaxFailures := 1;
+  end;
+  if Fleet.Parallel = 0 then
+    Fleet.Parallel := Project.Parallel;
+  if Fleet.Parallel = 0 then
+    Fleet.Parallel := DefaultParallel;
+  var Outcome := SetUpHosts(Project, Hosts, TSshTransport.Create, Fleet);
+  if Outcome.Failed > 0 then
+    Exit(ExitFailed);
+  if Outcome.Unreachable > 0 then
+    Exit(ExitUnreachable);
+  Result := 0;
+  if Options.FailOnChange and (Outcome.Changed > 0) then
+    Result := ExitWouldChange;
+end;
+
+function HostNamesOf(const Hosts: TArray<THost>): TArray<string>;
+begin
   Result := nil;
-  for var Name in Names do
-  begin
-    var IsKnown := Project.FindHost(Name) <> nil;
-    if Name.StartsWith('tag:') then
-      for var Host in Project.Hosts do
-        IsKnown := IsKnown or Contains(Host.Tags, Name.Substring(4));
-    if not IsKnown then
-      raise EUsage.Create(
-        'error: there is no host `' + Name + '` in the project; `puyrig hosts` lists them',
-        ExitUsage
-      );
-  end;
-  for var Host in Project.Hosts do
-  begin
-    var IsChosen := Contains(Names, Host.Name) or (Length(Names) = 0);
-    for var Tag in Host.Tags do
-      IsChosen := IsChosen or Contains(Names, 'tag:' + Tag);
-    if IsChosen then
-      Result := Result + [Host];
-  end;
+  for var Host in Hosts do
+    Result := Result + [Host.Name];
 end;
 
 function SetUpRemote(
@@ -306,23 +387,7 @@ begin
       ),
       ExitUsage
     );
-  var Fleet := Default(TFleetOptions);
-  Fleet.Mode := Mode;
-  Fleet.First := Options.First;
-  Fleet.MaxFailures := Options.MaxFailures;
-  Fleet.Parallel := Options.Parallel;
-  if Fleet.Parallel = 0 then
-    Fleet.Parallel := Project.Parallel;
-  if Fleet.Parallel = 0 then
-    Fleet.Parallel := DefaultParallel;
-  var Outcome := SetUpHosts(Project, Hosts, TSshTransport.Create, Fleet);
-  if Outcome.Failed > 0 then
-    Exit(ExitFailed);
-  if Outcome.Unreachable > 0 then
-    Exit(ExitUnreachable);
-  Result := 0;
-  if Options.FailOnChange and (Outcome.Changed > 0) then
-    Result := ExitWouldChange;
+  Result := Send(Project, Hosts, Options, Mode, nil);
 end;
 
 function SetUp(const Options: TPlanOptions; Mode: TMode; MayTakeAll: Boolean): Integer;
@@ -339,6 +404,98 @@ begin
     Result := SetUpLocal(Project, Options, Mode)
   else
     Result := SetUpRemote(Project, Options, Mode, MayTakeAll);
+end;
+
+// What a task has to do on this computer, before there is any target
+procedure RunLocalSteps(const Project: TProject; const Task: TRole; Mode: TMode);
+begin
+  if Length(Task.LocalSteps) = 0 then
+    Exit;
+  var Target := TTarget.Create;
+  Target.Platform := TNoPlatform.Create;
+  Target.ProjectDirectory := Project.Directory;
+  Target.Secrets := Project.Secrets;
+  var Summary := RunSteps(
+    Project.LocalStepsOf(Task, Target, Project.Problems),
+    Target,
+    Mode,
+    procedure(Report: TReport)
+    begin
+      WriteLn('local: ' + Report.Text);
+    end
+  );
+  if Summary.Failed then
+    raise EPuyrig.Create('a command of [[local]] failed; no server was touched');
+  WriteLn;
+end;
+
+function RunTask(const Args: TArray<string>): Integer;
+begin
+  var Given := Parse<TRunOptions>('run', Args);
+  var Project := Load(Given.Project);
+  RefuseProblems(Project.Problems);
+  var Task := Project.FindTask(Given.Task);
+  if Task = nil then
+    raise EUsage.Create(
+      IfThen(
+        Given.Task = '',
+        'error: name a task',
+        'error: there is no task `' + Given.Task + '`'
+      ) +
+          '; there are:' + Names(Project.Tasks),
+      ExitUsage
+    );
+  SetVariables(Project, Given.Values);
+  var Options := Default(TPlanOptions);
+  Options.Parallel := Given.Parallel;
+  Options.First := Given.First;
+  Options.MaxFailures := Given.MaxFailures;
+  var Mode := TMode.Apply;
+  if Given.Plan then
+    Mode := TMode.Plan;
+
+  var Hosts: TArray<THost> := nil;
+  if Given.Local then
+  begin
+    if Given.All or (Length(Given.Host) > 0) then
+      raise EUsage.Create('error: name either hosts or --local', ExitUsage);
+  end
+  else
+  begin
+    var Usual := ChooseHosts(Project, Task.HostNames);
+    if Length(Given.Host) > 0 then
+    begin
+      Hosts := ChooseHosts(Project, Given.Host);
+      // Such as a deployment of the web servers on that of the database
+      for var Host in Hosts do
+        if not Contains(HostNamesOf(Usual), Host.Name) then
+          raise EUsage.Create(
+            'error: `' + Host.Name + '` is not one of the hosts in tasks/' + Task.Name + '.toml',
+            ExitUsage
+          );
+    end
+    else
+      Hosts := Usual;
+    if Length(Hosts) = 0 then
+      raise EUsage.Create(
+        'error: the project has no hosts; use --local for this computer',
+        ExitUsage
+      );
+    if (Length(Hosts) > 1) and (Length(Given.Host) + Length(Task.HostNames) = 0) and
+        not Given.All then
+      raise EUsage.Create(
+        Format(
+          'error: neither you nor the task say where; name some of the %d hosts, or use --all',
+          [Length(Hosts)]
+        ),
+        ExitUsage
+      );
+  end;
+  RunLocalSteps(Project, Task, Mode);
+  if Given.Local then
+    Result := SetUpHere(Project, Options, Mode, Task)
+  else
+    Result := Send(Project, Hosts, Options, Mode, Task);
 end;
 
 function ListHosts(const Args: TArray<string>): Integer;
@@ -403,6 +560,7 @@ begin
     'agent': Result := RunAgent;
     'plan': Result := Plan(Rest);
     'apply': Result := Apply(Rest);
+    'run': Result := RunTask(Rest);
   else
     raise EUsage.Create(
       Format('error: unknown command `%s`'#10'Try `puyrig --help`.', [Args[0]]),

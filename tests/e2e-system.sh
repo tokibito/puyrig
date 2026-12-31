@@ -45,6 +45,14 @@ inside() {
   [ "$(date +%Z)" = JST ] || fail 'the time zone'
   systemctl is-enabled --quiet app app-report.timer || fail 'not enabled'
 
+  # A task that brings a new version, and restarts the service for it
+  before=$(systemctl show app -p MainPID --value)
+  expect 0 'local: changed' run deploy --local --set version=2
+  [ "$(get 8080)" = 'hello from version 2' ] || fail 'the new version'
+  [ "$(systemctl show app -p MainPID --value)" != "$before" ] || fail 'no restart'
+  cp files/www/index.html /srv/app/www/
+  expect 0 ' unchanged, 0 changed' apply --local
+
   # A new file for the service restarts it, also when that was missed
   expect 0 'restart it, as /etc/app.env changed' apply --local --set port=8081
   [ "$(get 8081)" = 'hello from puyrig' ] || fail 'the new port'

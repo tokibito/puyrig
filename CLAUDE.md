@@ -30,6 +30,8 @@ tests/e2e-dev.sh                    # examples/dev in a virtual machine; needs K
 - Through SSH: `Cli` → `Fleet` (several hosts, and what to show) → `Remote` (one host: the script that starts puyrig there, passwords,
   files) → `Transport` (`ssh`). `Agent` is the other end, which does the same as `--local`. They talk by `Wire`. `Project.Pack` sends only
   what one host needs, never the names of others.
+- A task (`tasks/NAME.toml`) is a role with `IsTask`: its commands need no condition, and it may have `[[local]]` steps and
+  `TActionStep`s (`restart` and so on).
 - `State` is what puyrig keeps on the target, only for what cannot be seen there. `Secrets` fetches and hides passwords.
 - `examples/`: projects that work as they are. The e2e tests use them.
 - `docs/design.md`: the design, also of what is not built yet. `docs/todo/`: open tasks, one file each.

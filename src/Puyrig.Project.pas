@@ -18,6 +18,8 @@ type
   // A step as it is written
   TRawStep = record
     Source: TSource;
+    // step or local
+    Key: string;
     Index: Integer;
   end;
 
@@ -26,6 +28,13 @@ type
     Name: string;
     Variables: TTomlTable;
     Steps: TArray<TRawStep>;
+    // One of tasks/NAME.toml, which may do the same each time. The rest is only for these
+    IsTask: Boolean;
+    LocalSteps: TArray<TRawStep>;
+    // Names or tag:NAME, none for whatever the user says
+    HostNames: TArray<string>;
+    // How many hosts at the same time, with an end at the first failure. 0 for as many as usual
+    Serial: Integer;
   end;
 
   THost = class(TRefObject)
@@ -41,11 +50,23 @@ type
     SudoPassword: string;
   end;
 
+  // Stands in for the target while there is none
+  TNoPlatform = class(TRefObject, IPlatform)
+  public
+    function Facts: TFacts;
+    function FindUser(const Name: string; out Id: Int64): Boolean;
+    function FindGroup(const Name: string; out Id: Int64): Boolean;
+    function HomeOf(const User: string): string;
+    function LockPath: string;
+    function StateDirectory: string;
+  end;
+
   TProject = class(TRefObject)
   private
     FVariables: TTomlTable;
     FSteps: TArray<TRawStep>;
     FRoles: TArray<TRole>;
+    FTasks: TArray<TRole>;
     FHosts: TArray<THost>;
     FProblems: TProblems;
     FSecrets: TSecrets;
@@ -54,7 +75,7 @@ type
     FDirectory: string;
     function LoadSource(const Name: string): TSource;
     function ReadVariables(const Source: TSource; const Path: TArray<string>): TTomlTable;
-    function ReadSteps(const Source: TSource): TArray<TRawStep>;
+    function ReadSteps(const Source: TSource; const Key: string = 'step'): TArray<TRawStep>;
     procedure ReadHosts(const Source: TSource);
     procedure ReadHost(
       const Source: TSource;
@@ -68,6 +89,13 @@ type
     procedure ReadMain;
     procedure ReadLocal;
     procedure ReadRoles;
+    procedure ReadTasks;
+    procedure CheckTasks(const Target: TTarget);
+    function ScopeOf(
+      const Role: TRole;
+      const HostVariables: TTomlTable;
+      const Target: TTarget
+    ): TScope;
     procedure CheckAll;
     procedure CheckSudo;
     procedure AddSteps(
@@ -84,19 +112,37 @@ type
     function FindHost(const Name: string): THost;
     // What a target needs for its steps, without the other hosts and without where the secrets come from.
     // Values are those of the secrets in Needs
-    function Pack(const Host: THost; const Needs: TNeeds; const Values: TArray<string>): string;
+    function Pack(
+      const Host: THost;
+      const Needs: TNeeds;
+      const Values: TArray<string>;
+      const Task: TRole = nil
+    ): string;
     // The other end. RoleNames gets the roles of the host
     constructor Unpack(const Text, Directory: string; out RoleNames: TArray<string>);
     // Sets a variable for all hosts, above all other values of it. False when there is none of that name
     function SetVariable(const Name, Value: string): Boolean;
     // The steps for a target: those of the project, and then those of the roles. What is wrong on this
-    // target only goes to TargetProblems
+    // target only goes to TargetProblems. For a task, only its own steps
     function StepsFor(
       const RoleNames: TArray<string>;
       const HostVariables: TTomlTable;
       const Target: TTarget;
+      const TargetProblems: TProblems;
+      const Task: TRole = nil
+    ): TArray<TStep>;
+    // The commands of a task for this computer
+    function LocalStepsOf(
+      const Task: TRole;
+      const Target: TTarget;
       const TargetProblems: TProblems
     ): TArray<TStep>;
+    // Those with one of Names, each a name or tag:NAME, in the order of the project
+    function ChooseHosts(const Names: TArray<string>): TArray<THost>;
+    // The first of Names that is not there, or empty
+    function UnknownHost(const Names: TArray<string>): string;
+    function FindTask(const Name: string): TRole;
+    property Tasks: TArray<TRole> read FTasks;
     property Problems: TProblems read FProblems;
     property Roles: TArray<TRole> read FRoles;
     property Hosts: TArray<THost> read FHosts;
@@ -144,20 +190,14 @@ const
     'timezone',
     'locale',
     'command',
-    'shell'
+    'shell',
+    'start',
+    'stop',
+    'restart',
+    'reload'
   ];
   RolesDirectory = 'roles';
-
-type
-  // Stands in for the target while there is none
-  TNoPlatform = class(TRefObject, IPlatform)
-    function Facts: TFacts;
-    function FindUser(const Name: string; out Id: Int64): Boolean;
-    function FindGroup(const Name: string; out Id: Int64): Boolean;
-    function HomeOf(const User: string): string;
-    function LockPath: string;
-    function StateDirectory: string;
-  end;
+  TasksDirectory = 'tasks';
 
 function TNoPlatform.Facts: TFacts;
 begin
@@ -208,6 +248,7 @@ begin
     'timezone': Result := TTimezoneStep.Create;
     'locale': Result := TLocaleStep.Create;
     'command', 'shell': Result := TCommandStep.Create;
+    'start', 'stop', 'restart', 'reload': Result := TActionStep.Create(Kind);
   else
     raise EArgumentException.Create(Kind);
   end;
@@ -227,6 +268,7 @@ begin
   ReadMain;
   ReadLocal;
   ReadRoles;
+  ReadTasks;
   CheckSudo;
   CheckAll;
 end;
@@ -294,7 +336,7 @@ begin
         Line,
         '`' + Pair.Key +
             '` cannot be the name of a variable; use letters, digits and `_`, and none of ' +
-            string.Join(', ', FactNames + ['item', 'host'])
+            string.Join(', ', FactNames + ['item'])
       );
       Continue;
     end;
@@ -316,11 +358,14 @@ begin
   end;
 end;
 
-function TProject.ReadSteps(const Source: TSource): TArray<TRawStep>;
+function TProject.ReadSteps(
+  const Source: TSource;
+  const Key: string = 'step'
+): TArray<TRawStep>;
 begin
   Result := nil;
   var Value: TTomlValue;
-  if not Source.Root.TryGetValue('step', Value) then
+  if not Source.Root.TryGetValue(Key, Value) then
     Exit;
   if Value.Kind = TTomlKind.tkArray then
   begin
@@ -334,13 +379,18 @@ begin
       begin
         var Raw := Default(TRawStep);
         Raw.Source := Source;
+        Raw.Key := Key;
         Raw.Index := I;
         Result := Result + [Raw];
       end;
       Exit;
     end;
   end;
-  FProblems.Add(Source.Name, Source.Lines.Find(['step']), 'write each step below a line [[step]]');
+  FProblems.Add(
+    Source.Name,
+    Source.Lines.Find([Key]),
+    'write each step below a line [[' + Key + ']]'
+  );
 end;
 
 // `web[01-12]` stands for web01 to web12
@@ -615,6 +665,8 @@ begin
   Result := FVariables.ContainsKey(Name);
   for var Role in FRoles do
     Result := Result or Role.Variables.ContainsKey(Name);
+  for var Task in FTasks do
+    Result := Result or Task.Variables.ContainsKey(Name);
   for var Host in FHosts do
     Result := Result or Host.Variables.ContainsKey(Name);
   if Result then
@@ -663,8 +715,8 @@ procedure TProject.AddSteps(
   const Problems: TProblems
 );
 begin
-  var Path: TArray<string> := ['step', Raw.Index.ToString];
-  var Table := Raw.Source.Root['step'].AsArray[Raw.Index].AsTable;
+  var Path: TArray<string> := [Raw.Key, Raw.Index.ToString];
+  var Table := Raw.Source.Root[Raw.Key].AsArray[Raw.Index].AsTable;
   var Line := Raw.Source.Lines.Find(Path);
 
   var Kind := '';
@@ -696,6 +748,11 @@ begin
     Exit;
   end;
 
+  if Scope.IsHere and (Kind <> 'command') and (Kind <> 'shell') then
+  begin
+    Problems.Add(Raw.Source.Name, Line, '[[local]] takes only `command` and `shell`');
+    Exit;
+  end;
   var StepScope := Scope;
   if Table.ContainsKey('vars') then
     StepScope := Scope.With_(ReadVariables(Raw.Source, Path + ['vars']));
@@ -749,34 +806,151 @@ begin
   end;
 end;
 
+// Role is nil for the steps in puyrig.toml
+function TProject.ScopeOf(
+  const Role: TRole;
+  const HostVariables: TTomlTable;
+  const Target: TTarget
+): TScope;
+begin
+  var Base := TScope.Create(Target.Platform.Facts);
+  Base.Secrets := FSecrets.Names;
+  if Target.Needs <> nil then
+    Base.Needs := Target.Needs;
+  if Role <> nil then
+  begin
+    Base.IsTask := Role.IsTask;
+    Base.MayBeMade := (Length(Role.LocalSteps) > 0) and not Target.Platform.Facts.Known;
+    Base := Base.With_(Role.Variables);
+  end;
+  Result := Base
+      .With_(FVariables)
+      .With_(HostVariables)
+      .With_(FGiven);
+end;
+
 function TProject.StepsFor(
   const RoleNames: TArray<string>;
   const HostVariables: TTomlTable;
+  const Target: TTarget;
+  const TargetProblems: TProblems;
+  const Task: TRole = nil
+): TArray<TStep>;
+begin
+  Result := nil;
+  var Chosen: TArray<TRole> := [Task];
+  if Task = nil then
+  begin
+    for var Raw in FSteps do
+      AddSteps(Result, Raw, ScopeOf(nil, HostVariables, Target), Target, TargetProblems);
+    Chosen := nil;
+    for var Name in RoleNames do
+      if FindRole(Name) <> nil then
+        Chosen := Chosen + [FindRole(Name)];
+  end;
+  for var Role in Chosen do
+  begin
+    var Scope := ScopeOf(Role, HostVariables, Target);
+    for var Raw in Role.Steps do
+      AddSteps(Result, Raw, Scope, Target, TargetProblems);
+  end;
+end;
+
+function TProject.LocalStepsOf(
+  const Task: TRole;
   const Target: TTarget;
   const TargetProblems: TProblems
 ): TArray<TStep>;
 begin
   Result := nil;
-  var Base := TScope.Create(Target.Platform.Facts);
-  Base.Secrets := FSecrets.Names;
-  if Target.Needs <> nil then
-    Base.Needs := Target.Needs;
-  var Shared := Base
-      .With_(FVariables)
-      .With_(HostVariables)
-      .With_(FGiven);
-  for var Raw in FSteps do
-    AddSteps(Result, Raw, Shared, Target, TargetProblems);
-  for var Name in RoleNames do
+  var Scope := ScopeOf(Task, nil, Target).With_(nil);
+  Scope.IsHere := True;
+  for var Raw in Task.LocalSteps do
+    AddSteps(Result, Raw, Scope, Target, TargetProblems);
+end;
+
+function TProject.FindTask(const Name: string): TRole;
+begin
+  Result := nil;
+  for var Task in FTasks do
+    if Task.Name = Name then
+      Result := Task;
+end;
+
+function TProject.UnknownHost(const Names: TArray<string>): string;
+begin
+  for var Name in Names do
   begin
-    var Role := FindRole(Name);
-    if Role = nil then
+    var IsKnown := FindHost(Name) <> nil;
+    if Name.StartsWith('tag:') then
+      for var Host in FHosts do
+        IsKnown := IsKnown or Contains(Host.Tags, Name.Substring(4));
+    if not IsKnown then
+      Exit(Name);
+  end;
+  Result := '';
+end;
+
+function TProject.ChooseHosts(const Names: TArray<string>): TArray<THost>;
+begin
+  Result := nil;
+  for var Host in FHosts do
+  begin
+    var IsChosen := Contains(Names, Host.Name);
+    for var Tag in Host.Tags do
+      IsChosen := IsChosen or Contains(Names, 'tag:' + Tag);
+    if IsChosen then
+      Result := Result + [Host];
+  end;
+end;
+
+procedure TProject.ReadTasks;
+begin
+  var Parent := TPath.Combine(FDirectory, TasksDirectory);
+  if not TDirectory.Exists(Parent) then
+    Exit;
+  for var Path in TDirectory.GetFiles(Parent, '*.toml') do
+  begin
+    var Task := TRole.Create;
+    Task.Name := TPath.GetFileNameWithoutExtension(Path);
+    Task.IsTask := True;
+    Task.Variables := TTomlTable.Create;
+    FTasks := FTasks + [Task];
+    var Source := LoadSource(TasksDirectory + '/' + TPath.GetFileName(Path));
+    if Source = nil then
       Continue;
-    var Scope := Base
-        .With_(Role.Variables)
-        .With_(Shared.Variables);
-    for var Raw in Role.Steps do
-      AddSteps(Result, Raw, Scope, Target, TargetProblems);
+    RefuseOthers(Source, ['vars', 'hosts', 'serial', 'local', 'step']);
+    Task.Variables := ReadVariables(Source, ['vars']);
+    Task.Steps := ReadSteps(Source);
+    Task.LocalSteps := ReadSteps(Source, 'local');
+    var Fields := TFields.Create(Source.Root, Source, [], TScope.Create(UnknownFacts), FProblems);
+    if Fields.Has('hosts') then
+    begin
+      Task.HostNames := Fields.Texts('hosts');
+      var Unknown := UnknownHost(Task.HostNames);
+      if Unknown <> '' then
+        Fields.Wrong('hosts', 'there is no host `' + Unknown + '` in the project');
+    end;
+    var Value := Fields.Raw('serial');
+    if Value <> nil then
+      if (Value.Kind = TTomlKind.tkInteger) and (Value.AsInt64 >= 1) and
+          (Value.AsInt64 <= 1000) then
+        Task.Serial := Integer(Value.AsInt64)
+      else
+        Fields.Wrong('serial', 'use a number from 1 to 1000, without quotes');
+  end;
+end;
+
+procedure TProject.CheckTasks(const Target: TTarget);
+begin
+  for var Task in FTasks do
+  begin
+    LocalStepsOf(Task, Target, FProblems);
+    var Hosts := ChooseHosts(Task.HostNames);
+    for var Host in Hosts do
+      StepsFor(nil, Host.Variables, Target, FProblems, Task);
+    if Length(Hosts) = 0 then
+      StepsFor(nil, nil, Target, FProblems, Task);
   end;
 end;
 
@@ -813,6 +987,7 @@ begin
   for var Role in FRoles do
     if not Contains(Used, Role.Name) then
       StepsFor([Role.Name], nil, Target, FProblems);
+  CheckTasks(Target);
 end;
 
 // The part of a source that has steps, with their lines
@@ -836,7 +1011,8 @@ end;
 function TProject.Pack(
   const Host: THost;
   const Needs: TNeeds;
-  const Values: TArray<string>
+  const Values: TArray<string>;
+  const Task: TRole = nil
 ): string;
 begin
   var Root := TJSONObject.Create;
@@ -847,12 +1023,21 @@ begin
       .With_(FGiven)
       .Variables;
   Root.AddPair('variables', Variables.ToToml);
-  Root.AddPair('main', PackSource('', FSteps));
-  var Roles := TJSONArray.Create;
-  for var Name in Host.Roles do
+  var Chosen: TArray<TRole> := [Task];
+  if Task = nil then
   begin
-    var Role := FindRole(Name);
-    var Packed_ := PackSource(Name, Role.Steps);
+    Chosen := nil;
+    for var Name in Host.Roles do
+      Chosen := Chosen + [FindRole(Name)];
+    Root.AddPair('main', PackSource('', FSteps));
+  end
+  else
+    Root.AddPair('main', PackSource('', nil));
+  var Roles := TJSONArray.Create;
+  for var Role in Chosen do
+  begin
+    var Packed_ := PackSource(Role.Name, Role.Steps);
+    Packed_.AddPair('is_task', Role.IsTask);
     Packed_.AddPair('variables', Role.Variables.ToToml);
     Roles.Add(Packed_);
   end;
@@ -877,6 +1062,7 @@ begin
   for var I := 0 to Source.Root['step'].AsArray.Count - 1 do
   begin
     var Raw := Default(TRawStep);
+    Raw.Key := 'step';
     Raw.Source := Source;
     Raw.Index := I;
     Result := Result + [Raw];
@@ -903,6 +1089,7 @@ begin
     Role.Name := Packed_.GetValue<string>('name');
     Role.Variables := TToml.Parse(Packed_.GetValue<string>('variables'));
     Role.Steps := UnpackSteps(Packed_);
+    Role.IsTask := Packed_.GetValue<Boolean>('is_task');
     FRoles := FRoles + [Role];
     RoleNames := RoleNames + [Role.Name];
   end;

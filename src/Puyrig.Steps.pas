@@ -46,6 +46,8 @@ type
     IsConditional: Boolean;
     // Not to be the same afterwards: a command that is to run each time
     Always: Boolean;
+    // What there is to tell after Apply, besides the changes
+    Output: string;
     // Takes the values out of the configuration and tells Fields what is wrong with them
     procedure Read(const Fields: TFields; const Target: TTarget); virtual; abstract;
     // Must not change anything
@@ -104,6 +106,10 @@ begin
   // Only what is inside can be sent to a target
   if TPath.IsPathRooted(Name) or Contains(Name.Split(['/']), '..') then
     Fields.Wrong(Key, 'the file has to be in the directory of the project, without `..`')
+  else if Fields.Scope.MayBeMade and not TFile.Exists(Target.FileOf(Name)) and
+      not TDirectory.Exists(Target.FileOf(Name)) then
+    // It is looked for again when [[local]] has run
+    Exit
   else if not TFile.Exists(Target.FileOf(Name)) and not TDirectory.Exists(Target.FileOf(Name)) then
     Fields.Wrong(Key, 'there is no `' + Name + '` in the directory of the project')
   else

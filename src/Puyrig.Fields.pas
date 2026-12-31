@@ -52,6 +52,12 @@ type
     Secrets: TArray<string>;
     // Shared by all that come from With_
     Needs: TNeeds;
+    // The steps of a task, which may do the same each time
+    IsTask: Boolean;
+    // Commands on this computer before there is a target
+    IsHere: Boolean;
+    // Such commands come first, and may make files that are not there yet
+    MayBeMade: Boolean;
     constructor Create(const AFacts: TFacts);
     function With_(const More: TTomlTable): TScope;
     // Raises EPuyrig for a name that is not there. UsesFacts becomes True if the result depends on the
@@ -204,6 +210,9 @@ begin
   Result.Item := Item;
   Result.Secrets := Secrets;
   Result.Needs := Needs;
+  Result.IsTask := IsTask;
+  Result.IsHere := IsHere;
+  Result.MayBeMade := MayBeMade;
   for var Pair in Variables do
     Result.Variables[Pair.Key] := Pair.Value;
   if More <> nil then
@@ -267,6 +276,10 @@ begin
     raise EPuyrig.Create('`{{' + Name + '.' + Member + '}}`: only `item` has parts');
   if Contains(FactNames, Name) then
   begin
+    if IsHere then
+      raise EPuyrig.Create(
+        '`{{' + Name + '}}` is about a target; [[local]] runs once, before there is one'
+      );
     UsesFacts := True;
     Exit(FactOf(Facts, Name));
   end;

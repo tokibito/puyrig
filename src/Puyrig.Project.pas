@@ -36,6 +36,9 @@ type
     Roles: TArray<string>;
     Tags: TArray<string>;
     Variables: TTomlTable;
+    WithoutSudo: Boolean;
+    // The name of the secret with the password for sudo, or empty for that of the project
+    SudoPassword: string;
   end;
 
   TProject = class(TRefObject)
@@ -46,17 +49,27 @@ type
     FHosts: TArray<THost>;
     FProblems: TProblems;
     FSecrets: TSecrets;
+    FSudoPassword: string;
+    FParallel: Integer;
     FDirectory: string;
     function LoadSource(const Name: string): TSource;
     function ReadVariables(const Source: TSource; const Path: TArray<string>): TTomlTable;
     function ReadSteps(const Source: TSource): TArray<TRawStep>;
-    procedure ReadHosts(const Source: TSource; MayAdd: Boolean);
+    procedure ReadHosts(const Source: TSource);
+    procedure ReadHost(
+      const Source: TSource;
+      const Path: TArray<string>;
+      const Name: string;
+      const Table: TTomlTable
+    );
     procedure RefuseOthers(const Source: TSource; const Allowed: TArray<string>);
     procedure ReadSecrets(const Source: TSource);
+    procedure ReadConnection(const Source: TSource);
     procedure ReadMain;
     procedure ReadLocal;
     procedure ReadRoles;
     procedure CheckAll;
+    procedure CheckSudo;
     procedure AddSteps(
       var Steps: TArray<TStep>;
       const Raw: TRawStep;
@@ -68,6 +81,12 @@ type
     // Reads and checks everything. What is wrong is in Problems afterwards
     constructor Create(const Directory: string);
     function FindRole(const Name: string): TRole;
+    function FindHost(const Name: string): THost;
+    // What a target needs for its steps, without the other hosts and without where the secrets come from.
+    // Values are those of the secrets in Needs
+    function Pack(const Host: THost; const Needs: TNeeds; const Values: TArray<string>): string;
+    // The other end. RoleNames gets the roles of the host
+    constructor Unpack(const Text, Directory: string; out RoleNames: TArray<string>);
     // Sets a variable for all hosts, above all other values of it. False when there is none of that name
     function SetVariable(const Name, Value: string): Boolean;
     // The steps for a target: those of the project, and then those of the roles. What is wrong on this
@@ -84,6 +103,10 @@ type
     property Steps: TArray<TRawStep> read FSteps;
     property Directory: string read FDirectory;
     property Secrets: TSecrets read FSecrets;
+    // The name of a secret, or empty to ask
+    property SudoPassword: string read FSudoPassword;
+    // How many hosts at the same time, 0 if the project does not say
+    property Parallel: Integer read FParallel;
   private
     FGiven: TTomlTable;
   end;
@@ -100,6 +123,7 @@ uses
   Puyrig.Regional,
   Puyrig.Services,
   System.IOUtils,
+  System.JSON,
   System.RegularExpressions,
   System.SysUtils;
 
@@ -203,6 +227,7 @@ begin
   ReadMain;
   ReadLocal;
   ReadRoles;
+  CheckSudo;
   CheckAll;
 end;
 
@@ -318,7 +343,22 @@ begin
   FProblems.Add(Source.Name, Source.Lines.Find(['step']), 'write each step below a line [[step]]');
 end;
 
-procedure TProject.ReadHosts(const Source: TSource; MayAdd: Boolean);
+// `web[01-12]` stands for web01 to web12
+function HostNames(const Pattern: string): TArray<string>;
+begin
+  var Match := TRegEx.Match(Pattern, '^(.*)\[([0-9]+)-([0-9]+)\](.*)$');
+  if not Match.Success then
+    Exit([Pattern]);
+  Result := nil;
+  var Digits := Length(Match.Groups[2].Value);
+  if (Digits > 4) or (Length(Match.Groups[3].Value) > 4) then
+    Exit;
+  for var Number := Match.Groups[2].Value.ToInteger to Match.Groups[3].Value.ToInteger do
+    Result := Result +
+        [Match.Groups[1].Value + Number.ToString.PadLeft(Digits, '0') + Match.Groups[4].Value];
+end;
+
+procedure TProject.ReadHosts(const Source: TSource);
 begin
   var Value: TTomlValue;
   if not Source.Root.TryGetValue('hosts', Value) then
@@ -337,57 +377,114 @@ begin
       FProblems.Add(Source.Name, Line, 'write a host as [hosts.NAME]');
       Continue;
     end;
-    // It becomes an argument of ssh, which must not take it for an option
-    if not TRegEx.IsMatch(Pair.Key, '^[A-Za-z0-9_][A-Za-z0-9_.-]*$') then
+    var Names := HostNames(Pair.Key);
+    if Length(Names) = 0 then
       FProblems.Add(
         Source.Name,
         Line,
-        '`' + Pair.Key + '` cannot be the name of a host; use letters, digits, `.`, `_` and `-`'
+        '`' + Pair.Key + '` stands for no host; write it like `web[01-12]`'
       );
-    var Host: THost := nil;
-    for var Known in FHosts do
-      if Known.Name = Pair.Key then
-        Host := Known;
-    if Host = nil then
+    for var Name in Names do
     begin
-      if not MayAdd then
+      // It becomes an argument of ssh, which must not take it for an option
+      if not TRegEx.IsMatch(Name, '^[A-Za-z0-9_][A-Za-z0-9_.-]*$') then
+      begin
+        FProblems.Add(
+          Source.Name,
+          Line,
+          '`' + Name + '` cannot be the name of a host; use letters, digits, `.`, `_` and `-`'
+        );
         Continue;
-      Host := THost.Create;
-      Host.Name := Pair.Key;
-      Host.Address := Pair.Key;
-      Host.Variables := TTomlTable.Create;
-      FHosts := FHosts + [Host];
+      end;
+      ReadHost(Source, Path, Name, Pair.Value.AsTable);
     end;
-    var Fields := TFields.Create(
-      Pair.Value.AsTable,
-      Source,
-      Path,
-      TScope.Create(UnknownFacts),
-      FProblems
-    );
-    if Fields.Has('ssh') then
-    begin
-      Host.Address := Fields.Needed('ssh');
-      if Host.Address.StartsWith('-') then
-        Fields.Wrong('ssh', 'it cannot start with `-`');
-    end;
-    if Fields.Has('tags') then
-      Host.Tags := Fields.Texts('tags');
-    if Fields.Has('vars') then
-      for var Variable in ReadVariables(Source, Path + ['vars']) do
-        Host.Variables[Variable.Key] := Variable.Value;
-    if Fields.Has('roles') then
-    begin
-      Host.Roles := Fields.Texts('roles');
-      for var Role in Host.Roles do
-        if not TFile.Exists(TPath.Combine(FDirectory, RolesDirectory, Role + '.toml')) then
-          Fields.Wrong(
-            'roles',
-            'there is no role `' + Role + '`: ' + RolesDirectory + '/' + Role + '.toml is missing'
-          );
-    end;
-    Fields.Finish;
   end;
+end;
+
+// Adds the host, or changes one that is there
+procedure TProject.ReadHost(
+  const Source: TSource;
+  const Path: TArray<string>;
+  const Name: string;
+  const Table: TTomlTable
+);
+begin
+  var Host := FindHost(Name);
+  if Host = nil then
+  begin
+    Host := THost.Create;
+    Host.Name := Name;
+    Host.Address := Name;
+    Host.Variables := TTomlTable.Create;
+    FHosts := FHosts + [Host];
+  end;
+  var Facts := UnknownFacts;
+  Facts.Host := Name;
+  var Fields := TFields.Create(Table, Source, Path, TScope.Create(Facts), FProblems);
+  if Fields.Has('ssh') then
+  begin
+    Host.Address := Fields.Needed('ssh');
+    if Host.Address.StartsWith('-') then
+      Fields.Wrong('ssh', 'it cannot start with `-`');
+  end;
+  if Fields.Has('tags') then
+    Host.Tags := Fields.Texts('tags');
+  if Fields.Has('sudo') then
+    Host.WithoutSudo := not Fields.Flag('sudo');
+  if Fields.Has('sudo_password') then
+    Host.SudoPassword := Fields.Needed('sudo_password');
+  if Fields.Has('vars') then
+    for var Variable in ReadVariables(Source, Path + ['vars']) do
+      Host.Variables[Variable.Key] := Variable.Value;
+  if Fields.Has('roles') then
+  begin
+    Host.Roles := Fields.Texts('roles');
+    for var Role in Host.Roles do
+      if not TFile.Exists(TPath.Combine(FDirectory, RolesDirectory, Role + '.toml')) then
+        Fields.Wrong(
+          'roles',
+          'there is no role `' + Role + '`: ' + RolesDirectory + '/' + Role + '.toml is missing'
+        );
+  end;
+  Fields.Finish;
+end;
+
+function TProject.FindHost(const Name: string): THost;
+begin
+  Result := nil;
+  for var Host in FHosts do
+    if Host.Name = Name then
+      Result := Host;
+end;
+
+procedure TProject.ReadConnection(const Source: TSource);
+begin
+  var Value: TTomlValue;
+  if Source.Root.TryGetValue('parallel', Value) then
+    if (Value.Kind = TTomlKind.tkInteger) and (Value.AsInt64 >= 1) and (Value.AsInt64 <= 1000) then
+      FParallel := Integer(Value.AsInt64)
+    else
+      FProblems.Add(
+        Source.Name,
+        Source.Lines.Find(['parallel']),
+        '`parallel`: use a number from 1 to 1000, without quotes'
+      );
+  if not Source.Root.TryGetValue('sudo', Value) then
+    Exit;
+  if Value.Kind <> TTomlKind.tkTable then
+  begin
+    FProblems.Add(Source.Name, Source.Lines.Find(['sudo']), 'write it below [sudo]');
+    Exit;
+  end;
+  var Fields := TFields.Create(
+    Value.AsTable,
+    Source,
+    ['sudo'],
+    TScope.Create(UnknownFacts),
+    FProblems
+  );
+  FSudoPassword := Fields.Needed('password');
+  Fields.Finish;
 end;
 
 procedure TProject.ReadSecrets(const Source: TSource);
@@ -424,15 +521,20 @@ begin
     var Secret := Default(TSecret);
     Secret.Name := Pair.Key;
     var Count := 0;
-    for var Key in ['env', 'file', 'command'] do
+    for var Key in ['env', 'file', 'command', 'prompt'] do
       if Fields.Has(Key) then
         Inc(Count);
     if Count <> 1 then
-      Fields.Wrong('', '`' + Pair.Key + '`: write one of `env`, `file` and `command`')
+      Fields.Wrong('', '`' + Pair.Key + '`: write one of `env`, `file`, `command` and `prompt`')
     else if Fields.Has('env') then
     begin
       Secret.Source := TSecretSource.Environment;
       Secret.Place := Fields.Needed('env');
+    end
+    else if Fields.Has('prompt') then
+    begin
+      Secret.Source := TSecretSource.Prompt;
+      Secret.Place := Fields.Needed('prompt');
     end
     else if Fields.Has('file') then
     begin
@@ -442,7 +544,8 @@ begin
     else
     begin
       Secret.Source := TSecretSource.Command;
-      Secret.Arguments := Fields.Texts('command');
+      // `{{host}}` stays for the time when the host is known
+      Secret.Arguments := Fields.Verbatim('command');
       if (Length(Secret.Arguments) = 0) or (Secret.Arguments[0] = '') then
         Fields.Wrong('command', 'write the program and its arguments, such as ["pass", "NAME"]');
     end;
@@ -456,11 +559,12 @@ begin
   var Source := LoadSource(MainFile);
   if Source = nil then
     Exit;
-  RefuseOthers(Source, ['vars', 'hosts', 'secrets', 'step']);
+  RefuseOthers(Source, ['vars', 'hosts', 'secrets', 'sudo', 'parallel', 'step']);
   FVariables := ReadVariables(Source, ['vars']);
   FSteps := ReadSteps(Source);
   ReadSecrets(Source);
-  ReadHosts(Source, True);
+  ReadConnection(Source);
+  ReadHosts(Source);
 end;
 
 procedure TProject.ReadLocal;
@@ -470,11 +574,12 @@ begin
   var Source := LoadSource(LocalFile);
   if Source = nil then
     Exit;
-  RefuseOthers(Source, ['vars', 'hosts', 'secrets']);
+  RefuseOthers(Source, ['vars', 'hosts', 'secrets', 'sudo', 'parallel']);
   ReadSecrets(Source);
+  ReadConnection(Source);
   for var Pair in ReadVariables(Source, ['vars']) do
     FVariables[Pair.Key] := Pair.Value;
-  ReadHosts(Source, True);
+  ReadHosts(Source);
 end;
 
 procedure TProject.ReadRoles;
@@ -654,6 +759,8 @@ begin
   Result := nil;
   var Base := TScope.Create(Target.Platform.Facts);
   Base.Secrets := FSecrets.Names;
+  if Target.Needs <> nil then
+    Base.Needs := Target.Needs;
   var Shared := Base
       .With_(FVariables)
       .With_(HostVariables)
@@ -673,6 +780,22 @@ begin
   end;
 end;
 
+// The secrets may be in the other file, so only when all are known
+procedure TProject.CheckSudo;
+begin
+  var Names := FSecrets.Names;
+  var Used: TArray<string> := [FSudoPassword];
+  for var Host in FHosts do
+    Used := Used + [Host.SudoPassword];
+  for var Name in Used do
+    if (Name <> '') and not Contains(Names, Name) then
+      FProblems.Add(
+        MainFile,
+        1,
+        'the password for sudo: there is no secret `' + Name + '`; add it below [secrets]'
+      );
+end;
+
 procedure TProject.CheckAll;
 begin
   var Target := TTarget.Create;
@@ -690,6 +813,106 @@ begin
   for var Role in FRoles do
     if not Contains(Used, Role.Name) then
       StepsFor([Role.Name], nil, Target, FProblems);
+end;
+
+// The part of a source that has steps, with their lines
+function PackSource(const Name: string; const Steps: TArray<TRawStep>): TJSONObject;
+begin
+  Result := TJSONObject.Create;
+  Result.AddPair('name', Name);
+  if Length(Steps) = 0 then
+    Exit;
+  var Source := Steps[0].Source;
+  Result.AddPair('file', Source.Name);
+  var Table := TTomlTable.Create;
+  Table['step'] := Source.Root['step'];
+  Result.AddPair('toml', Table.ToToml);
+  var Lines := TJSONArray.Create;
+  for var Line in Source.Lines.Export('step') do
+    Lines.Add(Line);
+  Result.AddPair('lines', Lines);
+end;
+
+function TProject.Pack(
+  const Host: THost;
+  const Needs: TNeeds;
+  const Values: TArray<string>
+): string;
+begin
+  var Root := TJSONObject.Create;
+  // All that are stronger than those of the roles, already put together
+  var Variables := TScope.Create(UnknownFacts)
+      .With_(FVariables)
+      .With_(Host.Variables)
+      .With_(FGiven)
+      .Variables;
+  Root.AddPair('variables', Variables.ToToml);
+  Root.AddPair('main', PackSource('', FSteps));
+  var Roles := TJSONArray.Create;
+  for var Name in Host.Roles do
+  begin
+    var Role := FindRole(Name);
+    var Packed_ := PackSource(Name, Role.Steps);
+    Packed_.AddPair('variables', Role.Variables.ToToml);
+    Roles.Add(Packed_);
+  end;
+  Root.AddPair('roles', Roles);
+  var Secrets_ := TJSONObject.Create;
+  for var I := 0 to High(Needs.Secrets) do
+    Secrets_.AddPair(Needs.Secrets[I], Values[I]);
+  Root.AddPair('secrets', Secrets_);
+  Result := Root.ToJSON;
+end;
+
+function UnpackSteps(const Packed_: TJSONObject): TArray<TRawStep>;
+begin
+  Result := nil;
+  var Text: string;
+  if not Packed_.TryGetValue<string>('toml', Text) then
+    Exit;
+  var Positions: TArray<string> := nil;
+  for var Line in Packed_.GetValue('lines') as TJSONArray do
+    Positions := Positions + [Line.Value];
+  var Source := TSource.CreateFrom(Packed_.GetValue<string>('file'), Text, Positions);
+  for var I := 0 to Source.Root['step'].AsArray.Count - 1 do
+  begin
+    var Raw := Default(TRawStep);
+    Raw.Source := Source;
+    Raw.Index := I;
+    Result := Result + [Raw];
+  end;
+end;
+
+constructor TProject.Unpack(
+  const Text, Directory: string;
+  out RoleNames: TArray<string>
+);
+begin
+  FDirectory := Directory;
+  FProblems := TProblems.Create;
+  FSecrets := TSecrets.Create(Directory);
+  FGiven := TTomlTable.Create;
+  RoleNames := nil;
+  var Root := TJSONObject.ParseJSONValue(Text) as TJSONObject;
+  FVariables := TToml.Parse(Root.GetValue<string>('variables'));
+  FSteps := UnpackSteps(Root.GetValue('main') as TJSONObject);
+  for var Item in Root.GetValue('roles') as TJSONArray do
+  begin
+    var Packed_ := Item as TJSONObject;
+    var Role := TRole.Create;
+    Role.Name := Packed_.GetValue<string>('name');
+    Role.Variables := TToml.Parse(Packed_.GetValue<string>('variables'));
+    Role.Steps := UnpackSteps(Packed_);
+    FRoles := FRoles + [Role];
+    RoleNames := RoleNames + [Role.Name];
+  end;
+  for var Pair in Root.GetValue('secrets') as TJSONObject do
+  begin
+    var Secret := Default(TSecret);
+    Secret.Name := Pair.JsonString.Value;
+    FSecrets.Add(Secret);
+    FSecrets.Give(Secret.Name, Pair.JsonValue.Value);
+  end;
 end;
 
 end.

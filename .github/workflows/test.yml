@@ -46,7 +46,7 @@ jobs:
         if: matrix.os == 'ubuntu-24.04'
         run: |
           puy fmt --check
-          shellcheck tests/*.sh
+          shellcheck build.sh tests/*.sh
       - run: puy test
       - run: puy build puyrig
       - name: Set up containers
@@ -71,6 +71,24 @@ jobs:
           curl -fsSL "https://github.com/puy-lang/puy/releases/download/v${PUY_VERSION}/install.sh" | sh
           echo "$HOME/.puy/bin" >> "$GITHUB_PATH"
       - run: tests/e2e-system.sh ${{ matrix.image }}
+
+  ssh:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      PUY_VERSION: 0.4.0
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Puy
+        shell: bash
+        run: |
+          curl -fsSL "https://github.com/puy-lang/puy/releases/download/v${PUY_VERSION}/install.sh" | sh
+          echo "$HOME/.puy/bin" >> "$GITHUB_PATH"
+      - run: tests/e2e-ssh.sh
 
   dev:
     # A real virtual machine. The runner has KVM, but only root may use it

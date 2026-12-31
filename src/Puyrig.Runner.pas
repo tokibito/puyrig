@@ -10,7 +10,19 @@ uses
 type
   TMode = (Plan, Apply);
 
+  // How a step went
+  TReport = record
+    // ok, to change, changed, unknown, running, FAILED or UNDONE
+    State: string;
+    Title: string;
+    Place: string;
+    Details: TArray<string>;
+    // The lines to show
+    function Text: string;
+  end;
+
   TSummary = record
+    Count: Integer;
     Unchanged: Integer;
     // For a plan: would change
     Changed: Integer;
@@ -19,15 +31,15 @@ type
     // Were all right, but are not at the end
     Undone: Integer;
     Failed: Boolean;
-    function Text(Mode: TMode; Count: Integer): string;
+    function Text(Mode: TMode): string;
   end;
 
-// Stops at the first step that fails. Print gets whole lines
+// Stops at the first step that fails. Print gets no secrets and nothing that controls a terminal
 function RunSteps(
   const Steps: TArray<TStep>;
   const Target: TTarget;
   Mode: TMode;
-  const Print: TProc<string>
+  const Print: TProc<TReport>
 ): TSummary;
 
 implementation
@@ -41,7 +53,7 @@ begin
   Result := '    ' + Text.Replace(#10, #10'    ');
 end;
 
-function TSummary.Text(Mode: TMode; Count: Integer): string;
+function TSummary.Text(Mode: TMode): string;
 begin
   var Parts: TArray<string> := [Unchanged.ToString + ' unchanged'];
   Parts := Parts + [Changed.ToString + IfThen(Mode = TMode.Plan, ' to change', ' changed')];
@@ -60,23 +72,32 @@ begin
   );
 end;
 
+function TReport.Text: string;
+begin
+  Result := Format('%-9s %s  (%s)', [State, Title, Place]);
+  for var Detail in Details do
+    Result := Result + #10 + Indented(Detail);
+end;
+
 procedure PrintStep(
-  const Print: TProc<string>;
+  const Print: TProc<TReport>;
   const State: string;
   const Step: TStep;
   const Details: TArray<string>
 );
 begin
-  Print(
-    PlainText(Format('%-9s %s  (%s:%d)', [State, Step.Title, Step.FileName, Step.Line]))
-  );
+  var Report := Default(TReport);
+  Report.State := State;
+  Report.Title := PlainText(Step.Title);
+  Report.Place := Format('%s:%d', [Step.FileName, Step.Line]);
   for var Detail in Details do
     if Detail <> '' then
-      Print(PlainText(Indented(Detail)));
+      Report.Details := Report.Details + [PlainText(Detail)];
+  Print(Report);
 end;
 
 // Says so when a step takes long, such as a large package
-procedure ApplyAloud(const Step: TStep; const Target: TTarget; const Print: TProc<string>);
+procedure ApplyAloud(const Step: TStep; const Target: TTarget; const Print: TProc<TReport>);
 begin
   TTask.Group(
     procedure(Group: TTaskGroup)
@@ -104,7 +125,7 @@ end;
 procedure FindUndone(
   const Steps: TArray<TStep>;
   const Target: TTarget;
-  const Print: TProc<string>;
+  const Print: TProc<TReport>;
   var Summary: TSummary
 );
 begin
@@ -131,18 +152,28 @@ function RunSteps(
   const Steps: TArray<TStep>;
   const Target: TTarget;
   Mode: TMode;
-  const Print: TProc<string>
+  const Print: TProc<TReport>
 ): TSummary;
 begin
-  var Show: TProc<string> := procedure(Line: string)
+  var Show: TProc<TReport> := procedure(Report: TReport)
   begin
     if Target.Secrets <> nil then
-      Line := Target.Secrets.Hide(Line);
-    Print(Line);
+    begin
+      Report.Title := Target.Secrets.Hide(Report.Title);
+      for var I := 0 to High(Report.Details) do
+        Report.Details[I] := Target.Secrets.Hide(Report.Details[I]);
+    end;
+    Print(Report);
   end;
   Result := Default(TSummary);
+  Result.Count := Length(Steps);
   for var Step in Steps do
   begin
+    if Target.IsAlone then
+    begin
+      Result.Failed := True;
+      Exit;
+    end;
     var Difference := Default(TDifference);
     try
       Difference := Step.Check(Target);

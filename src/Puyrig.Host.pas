@@ -6,8 +6,8 @@ interface
 uses
   Puyrig.Platform;
 
-// Raises for a system that puyrig cannot set up
-function LocalPlatform: IPlatform;
+// Name is what the project calls this computer. Raises for a system that puyrig cannot set up
+function LocalPlatform(const Name: string): IPlatform;
 
 implementation
 
@@ -16,11 +16,11 @@ uses
   Puyrig.Linux,
   System.SysUtils;
 
-function LocalPlatform: IPlatform;
+function LocalPlatform(const Name: string): IPlatform;
 begin
   if TOSVersion.Platform <> TOSVersion.TPlatform.pfLinux then
     raise EPuyrig.Create('so far, puyrig can only set up Debian and Ubuntu');
-  Result := TLinux.Create;
+  Result := TLinux.Create(Name);
   if Result.Facts.Family <> 'debian' then
     raise EPuyrig.Create(
       'so far, puyrig can only set up Debian and Ubuntu, but this is `' + Result.Facts.Distro + '`'

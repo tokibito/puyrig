@@ -1,7 +1,7 @@
 # puyrig の設計
 
-> 状態: 2026-12-31 に合意し、実装中。できているのは、設定の検査、`--local` の `plan` と `apply`、5 章の項目すべて、秘密の `env`、
-> `file`、`command`。残りは [todo](todo/README.md) にある。実装しながら変えたことは [DECISIONS.md](reports/DECISIONS.md) に書き、
+> 状態: 2026-12-31 に合意し、実装中。できているのは、設定の検査、`--local` の `plan` と `apply`、5 章の項目すべて、SSH での複数台への
+> 実行、秘密と sudo のパスワード。残りは [todo](todo/README.md) にある。実装しながら変えたことは [DECISIONS.md](reports/DECISIONS.md) に書き、
 > ここも直す。
 
 サーバーのあるべき状態を TOML に書くと、SSH の先または手元のマシンをそれに合わせる**汎用の**道具。Puy 0.4.0 の標準機能だけで書く。
@@ -59,10 +59,11 @@ sequenceDiagram
     end
     S->>A: sudo で起動
     Note over C,A: ここからは同じ接続のまま、対象の puyrig と直接やり取り
-    A-->>C: 起動した
-    C->>A: 設定、送るファイル、秘密、「plan」か「apply」
-    A->>A: ロックを取り、対象の OS に合わない項目がないか確認
-    Note over A: あれば、何も変えずに終了
+    A-->>C: 起動した。OS、版、CPU などの情報
+    C->>C: その情報で項目を組み立てて検査
+    Note over C: 対象に合わないものがあれば、何も変えずに終了
+    C->>A: 使う項目、ファイル、秘密だけを送る。「plan」か「apply」
+    A->>A: ロックを取る（apply のとき）
     loop step を書いた順に
         A->>A: 確認 → 変更 → 再確認（図 2）
         A-->>C: 結果（変更なし / 変更した / 失敗）
@@ -503,7 +504,7 @@ puyrig apply --all --first 1          # まず 1 台。成功したら残り
 | `ssh` のプロセス | 1 つ約 1.4 MB、100 で約 140 MB（共有分を割り振った値） |
 | 対象の puyrig のメモリ | 約 5 MB |
 
-合わせて約 170 MB。ただし、設定も出力もほとんどない最小の試作での値で、Linux で測った。本物では増える。Windows の `ssh` は
+合わせて約 170 MB。実装した後に測り直すと、合わせて約 190 MB（puyrig 約 55 MB、`ssh` 約 135 MB）だった。どちらも Linux で測った。Windows の `ssh` は
 まだ測っていない。増やさないために、次の作りにする。
 
 - 実行ファイルと送るファイルは、ホストごとに読み込まない。1 回だけ用意し、少しずつ読みながら送る
@@ -641,7 +642,7 @@ docs/design.md                 docs/reports/               docs/todo/
 install.sh, install.ps1        tests/e2e.sh                CLAUDE.md, README.md（英語）
 ```
 
-`Cli` → `Config`（読み込みと検査）→ `Hosts`（並列と集計）→ `Transport`（`ssh`）→ `Agent`（対象の側）→ `Steps.*`（項目）→ `Platform`（OS に触る部分。最初は `Linux` だけ）。
+`Cli` → `Config`（読み込みと検査）→ `Fleet`（並列と集計）→ `Remote`（1 台とのやり取り）→ `Transport`（`ssh`）→ `Agent`（対象の側）→ `Steps.*`（項目）→ `Platform`（OS に触る部分。最初は `Linux` だけ）。
 
 - 単体テスト（Linux、macOS、Windows で動かす）: 設定の検査、差分、秘密の伏せ字、`dpkg` の出力の読み取り
 - e2e: GitHub の runner（KVM）で puyvisor の VM を作り、Ubuntu 24.04、Debian 12、13 に 2 回実行し、2 回目を

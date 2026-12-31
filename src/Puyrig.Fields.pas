@@ -26,6 +26,18 @@ type
     Root: TTomlTable;
     Lines: TTomlLines;
     constructor Create(const AName, Text: string);
+    // From what TTomlLines.Export gave
+    constructor CreateFrom(const AName, Text: string; const Positions: TArray<string>);
+  end;
+
+  // What the steps for a target need, besides themselves
+  TNeeds = class(TRefObject)
+  public
+    // Files and directories of the project
+    Files: TArray<string>;
+    Secrets: TArray<string>;
+    procedure AddFile(const Name: string);
+    procedure AddSecret(const Name: string);
   end;
 
   // What `{{name}}` stands for
@@ -38,6 +50,8 @@ type
     Item: TTomlValue;
     // The names of all there are
     Secrets: TArray<string>;
+    // Shared by all that come from With_
+    Needs: TNeeds;
     constructor Create(const AFacts: TFacts);
     function With_(const More: TTomlTable): TScope;
     // Raises EPuyrig for a name that is not there. UsesFacts becomes True if the result depends on the
@@ -87,6 +101,8 @@ type
     function PathText(const Key: string): string;
     function Flag(const Key: string; Default_: Boolean = False): Boolean;
     function Texts(const Key: string): TArray<string>;
+    // Without filling in the variables
+    function Verbatim(const Key: string): TArray<string>;
     function NamedTexts(const Key: string): TArray<TNamedText>;
     // A text, or a table such as { secret = "name" }
     function SecretOrText(const Key: string): TNamedText;
@@ -123,7 +139,7 @@ const
 function IsVariableName(const Name: string): Boolean;
 begin
   Result := TRegEx.IsMatch(Name, '^[A-Za-z_][A-Za-z0-9_]*$') and
-      not Contains(FactNames + ['item', 'host'], Name);
+      not Contains(FactNames + ['item'], Name);
 end;
 
 function JoinPath(const Path: TArray<string>; const Name: string): TArray<string>;
@@ -149,12 +165,37 @@ begin
   Lines := TTomlLines.Create(Text);
 end;
 
+constructor TSource.CreateFrom(
+  const AName, Text: string;
+  const Positions: TArray<string>
+);
+begin
+  Name := AName;
+  Root := TToml.Parse(Text);
+  Lines := TTomlLines.CreateFrom(Positions);
+end;
+
+{ TNeeds }
+
+procedure TNeeds.AddFile(const Name: string);
+begin
+  if not Contains(Files, Name) then
+    Files := Files + [Name];
+end;
+
+procedure TNeeds.AddSecret(const Name: string);
+begin
+  if not Contains(Secrets, Name) then
+    Secrets := Secrets + [Name];
+end;
+
 { TScope }
 
 constructor TScope.Create(const AFacts: TFacts);
 begin
   Facts := AFacts;
   Variables := TTomlTable.Create;
+  Needs := TNeeds.Create;
 end;
 
 function TScope.With_(const More: TTomlTable): TScope;
@@ -162,6 +203,7 @@ begin
   Result := TScope.Create(Facts);
   Result.Item := Item;
   Result.Secrets := Secrets;
+  Result.Needs := Needs;
   for var Pair in Variables do
     Result.Variables[Pair.Key] := Pair.Value;
   if More <> nil then
@@ -398,6 +440,20 @@ begin
   end;
 end;
 
+function TFields.Verbatim(const Key: string): TArray<string>;
+begin
+  Result := nil;
+  var Value: TTomlValue;
+  if not Take(Key, Value) then
+    Exit;
+  if Value.Kind = TTomlKind.tkArray then
+    for var Item in Value.AsArray do
+      if Item.Kind = TTomlKind.tkString then
+        Result := Result + [Item.AsString];
+  if (Value.Kind <> TTomlKind.tkArray) or (Length(Result) <> Value.AsArray.Count) then
+    Wrong(Key, 'expected a list such as ["a", "b"]');
+end;
+
 function TFields.NamedTexts(const Key: string): TArray<TNamedText>;
 begin
   Result := nil;
@@ -437,6 +493,8 @@ begin
       Path[0],
       'there is no secret `' + Result.Secret + '`; add it below [secrets] in puyrig.toml'
     );
+  if Result.Secret <> '' then
+    FScope.Needs.AddSecret(Result.Secret);
 end;
 
 function TFields.SecretOrText(const Key: string): TNamedText;

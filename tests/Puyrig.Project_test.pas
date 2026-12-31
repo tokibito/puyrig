@@ -18,6 +18,7 @@ uses
 type
   TSomeTarget = class(TRefObject, IPlatform)
     Arch: string;
+    Host: string;
     function Facts: TFacts;
     function FindUser(const Name: string; out Id: Int64): Boolean;
     function FindGroup(const Name: string; out Id: Int64): Boolean;
@@ -41,6 +42,7 @@ begin
   Result := UnknownFacts;
   Result.Known := True;
   Result.Arch := Arch;
+  Result.Host := Host;
 end;
 
 function TSomeTarget.FindUser(const Name: string; out Id: Int64): Boolean;
@@ -295,7 +297,10 @@ end;
 procedure ChecksSecrets;
 begin
   Refuse('[secrets]'#10'a = "pa55"', 'puyrig.toml:2: `a`: say where the secret comes from');
-  Refuse('[secrets]'#10'a = { env = "A", file = "b" }', 'write one of `env`, `file` and `command`');
+  Refuse(
+    '[secrets]'#10'a = { env = "A", file = "b" }',
+    'write one of `env`, `file`, `command` and `prompt`'
+  );
   Refuse(
     '[[step]]'#10'shell = "x"'#10'always = true'#10'env = { P = { secret = "a" } }',
     'puyrig.toml:4: `env`: there is no secret `a`'
@@ -307,6 +312,119 @@ begin
   );
   // A PPA is only for Ubuntu
   Refuse('[secrets]'#10'a = 1', 'say where the secret comes from');
+end;
+
+[Test]
+procedure ReadsHosts;
+begin
+  var Folder := TFolder.Create;
+  Folder.Write('roles/r.toml', '');
+  Folder.Write(
+    'puyrig.toml',
+    '''
+    parallel = 5
+    [secrets]
+    all = { command = ["pass", "{{host}}"] }
+    one = { prompt = "Password of db" }
+    [sudo]
+    password = "all"
+    [hosts."web[08-11]"]
+    ssh = "me@{{host}}.example.com"
+    roles = ["r"]
+    tags = ["web"]
+    [hosts.web09]
+    tags = ["web", "first"]
+    sudo = false
+    [hosts.db]
+    sudo_password = "one"
+    '''
+  );
+  Folder.Write('puyrig.local.toml', 'parallel = 7'#10'[hosts.db]'#10'ssh = "db.local"');
+  Assert(Folder.Problems = '', Folder.Problems);
+  var Project := TProject.Create(Folder.Path);
+  Assert((Length(Project.Hosts) = 5) and (Project.Parallel = 7) and (Project.SudoPassword = 'all'));
+  Assert(Project.Hosts[0].Address = 'me@web08.example.com');
+  Assert(Project.FindHost('web11').Roles[0] = 'r');
+  Assert(Project.FindHost('web09').WithoutSudo and (Length(Project.FindHost('web09').Tags) = 2));
+  Assert(Project.FindHost('web10').Tags[0] = 'web');
+  Assert(
+    (Project.FindHost('db').Address = 'db.local') and (Project.FindHost('db').SudoPassword = 'one')
+  );
+  Refuse('[hosts."web[5-3]"]', '`web[5-3]` stands for no host');
+  Refuse('parallel = 0', '`parallel`: use a number from 1 to 1000');
+  Refuse('[sudo]'#10'password = "x"', 'there is no secret `x`');
+end;
+
+[Test]
+procedure SendsOnlyWhatAHostNeeds;
+begin
+  var Folder := TFolder.Create;
+  Folder.Write('t.conf', '{{a}} {{b}} {{host}}');
+  Folder.Write(
+    'puyrig.toml',
+    '''
+    [vars]
+    a = "main"
+    b = "all"
+    [secrets]
+    used = { env = "PATH" }
+    unused = { env = "PATH" }
+    [hosts.one]
+    roles = ["r"]
+    vars = { b = "of one" }
+    [hosts.other]
+    ssh = "secret-customer"
+    '''
+  );
+  Folder.Write(
+    'roles/r.toml',
+    '''
+    [vars]
+    a = "role"
+    c = { amd64 = "x86", arm64 = "arm" }
+
+    [[step]]
+    file = "/{{a}}/{{b}}/{{c}}/{{host}}"
+    source = "t.conf"
+    template = true
+
+    # a comment
+    [[step]]
+    shell = "x"
+    env = { S = { secret = "used" } }
+    unless = "several\nlines \"quoted\""
+    when = { host = "one" }
+    '''
+  );
+  Assert(Folder.Problems = '', Folder.Problems);
+  var Project := TProject.Create(Folder.Path);
+  var Host := Project.FindHost('one');
+  var Platform := TSomeTarget.Create;
+  Platform.Arch := 'arm64';
+  Platform.Host := 'one';
+  var Target := TTarget.Create;
+  Target.Platform := Platform;
+  Target.ProjectDirectory := Project.Directory;
+  Target.Needs := TNeeds.Create;
+  var Problems := TProblems.Create;
+  var Here := Project.StepsFor(Host.Roles, Host.Variables, Target, Problems);
+  Assert((Length(Here) = 2) and (Length(Problems.Texts) = 0));
+  Assert((Length(Target.Needs.Files) = 1) and (Target.Needs.Files[0] = 't.conf'));
+  Assert((Length(Target.Needs.Secrets) = 1) and (Target.Needs.Secrets[0] = 'used'));
+
+  var Text := Project.Pack(Host, Target.Needs, ['value']);
+  for var Private_ in ['customer', 'unused', 'PATH'] do
+    Assert(not Text.Contains(Private_), Text);
+  var Roles: TArray<string>;
+  var There := TProject.Unpack(Text, Folder.Path, Roles);
+  Target.Needs := nil;
+  var Steps := There.StepsFor(Roles, nil, Target, Problems);
+  Assert(Length(Problems.Texts) = 0, string.Join(#10, Problems.Texts));
+  Assert(Titles(Steps) = 'file /main/of one/arm/one;shell x;');
+  Assert(Titles(Steps) = Titles(Here));
+  for var I := 0 to High(Steps) do
+    Assert((Steps[I].Line = Here[I].Line) and (Steps[I].FileName = 'roles/r.toml'));
+  Assert(There.Secrets.Value('used') = 'value');
 end;
 
 [Test]

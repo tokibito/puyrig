@@ -16,6 +16,8 @@ type
     Codename: string;
     // As Debian calls them: amd64 or arm64
     Arch: string;
+    // As the project calls it, or the name of the computer for --local
+    Host: string;
     // False while a configuration is checked without a target
     Known: Boolean;
   end;
@@ -33,7 +35,7 @@ type
   end;
 
 const
-  FactNames: TArray<string> = ['os', 'family', 'distro', 'version', 'codename', 'arch'];
+  FactNames: TArray<string> = ['os', 'family', 'distro', 'version', 'codename', 'arch', 'host'];
   Architectures: TArray<string> = ['amd64', 'arm64'];
 
 // Name is one of FactNames
@@ -53,6 +55,7 @@ begin
     'version': Result := Facts.Version;
     'codename': Result := Facts.Codename;
     'arch': Result := Facts.Arch;
+    'host': Result := Facts.Host;
   else
     raise EArgumentException.Create(Name);
   end;
@@ -67,6 +70,7 @@ begin
   Result.Version := '24.04';
   Result.Codename := 'noble';
   Result.Arch := 'amd64';
+  Result.Host := 'localhost';
 end;
 
 end.

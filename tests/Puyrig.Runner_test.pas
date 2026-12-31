@@ -81,7 +81,7 @@ begin
   var Project := TProject.Create(Path);
   Assert(Length(Project.Problems.Texts) = 0, string.Join(#10, Project.Problems.Texts));
   var Target := TTarget.Create;
-  Target.Platform := TLinux.Create;
+  Target.Platform := TLinux.Create('test');
   Target.ProjectDirectory := Path;
   Target.Secrets := Project.Secrets;
   Target.State := TState.Create(TPath.Combine(Path, 'state/state.json'));
@@ -91,9 +91,9 @@ begin
     Project.StepsFor(nil, nil, Target, TProblems.Create),
     Target,
     Mode,
-    procedure(Line: string)
+    procedure(Report: TReport)
     begin
-      Lines := Lines + Line + #10;
+      Lines := Lines + Report.Text + #10;
     end
   );
   Log := Lines;

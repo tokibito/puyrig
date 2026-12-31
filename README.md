@@ -1,10 +1,10 @@
 # puyrig
 
-Brings servers into the state that you describe, as a single program without anything to install on them. Written in Object Pascal
+Brings servers into the state that you describe, one or a hundred at a time, as a single program without anything to install on them. Written in Object Pascal
 ([Puy](https://github.com/puy-lang/puy)).
 
 > [!WARNING]
-> **Under construction.** So far it only sets up the computer it runs on (`--local`). SSH comes next. There is no release yet.
+> **Under construction.** It works, but there is no release yet, and it has not been used on servers for long.
 
 - You write how things should be, and puyrig finds out what is missing and changes only that. The second run changes nothing.
 - `plan` shows the changes, with the difference of files, before anything happens.
@@ -20,7 +20,7 @@ Install Puy 0.4.0 and build the program:
 
 ```
 curl -fsSL https://github.com/puy-lang/puy/releases/download/v0.4.0/install.sh | sh
-puy build puyrig -o dist/puyrig
+./build.sh                      # dist/puyrig, with the programs for the servers in it
 ```
 
 Describe the computer in `puyrig.toml`:
@@ -44,16 +44,60 @@ sudo puyrig plan --local        # what would change
 sudo puyrig apply --local       # change it
 ```
 
-There are [examples](examples): [files](examples/files) and commands, a [program of one's own](examples/app) as a service, and a
+### Servers through SSH
+
+Add them to `puyrig.toml`, with names of your `~/.ssh/config` or an address:
+
+```toml
+[hosts.web1]                    # as in `ssh web1`
+roles = ["web"]                 # roles/web.toml
+
+[hosts."db[01-12]"]             # db01 to db12
+ssh = "admin@{{host}}.example.com"
+roles = ["db"]
+tags = ["db"]
+```
+
+```
+puyrig plan                     # all of them
+puyrig apply web1 tag:db        # some of them
+puyrig apply --all --first 1    # one, and then the others if it is all right
+```
+
+- puyrig uses the program `ssh`, with your configuration, keys, agent and jump hosts, and one connection for each server. Connect once by
+  yourself before, to accept the key of the server.
+- It needs `sudo` on the server unless you log in as root, `sh` and the usual programs of Linux, and nothing else. It puts itself into
+  `~/.cache/puyrig` there (about 11 MB) and takes away older ones.
+- 20 servers at the same time by default; `--parallel` or `parallel = 50` in the project changes that. With 100 at once, puyrig and its
+  `ssh` took about 190 MB here.
+- What fails on one server does not stop the others. `--max-failures` ends the run after so many. The output of each is kept in
+  `~/.local/state/puyrig/logs`.
+- When the connection breaks, the server finishes the step it is at, and no more. Run the same command again.
+- Works from Linux. macOS and Windows build and pass the unit tests, but nobody has tried SSH from there.
+
+If `sudo` wants a password, puyrig asks for it once and uses it for all. Or say where it is:
+
+```toml
+[secrets]
+sudo = { command = ["pass", "servers/{{host}}"] }
+
+[sudo]
+password = "sudo"
+```
+
+One server gets the password first, and the others only when that has accepted it. `sudo_password` in a host names another secret, and
+`sudo = false` does without `sudo`.
+
+There are [examples](examples): [hosts](examples/hosts) through SSH, [files](examples/files) and commands, a [program of one's own](examples/app) as a service, and a
 [computer for development](examples/dev) with databases, Docker, Python and Node.js. Try them in a virtual machine, such as one of [puyvisor](https://github.com/tokibito/puyvisor).
 
 ## The project
 
 | File | Contents |
 | --- | --- |
-| `puyrig.toml` | `[vars]`, `[secrets]`, `[hosts.NAME]`, and `[[step]]` for all hosts |
+| `puyrig.toml` | `[vars]`, `[secrets]`, `[sudo]`, `[hosts.NAME]`, and `[[step]]` for all hosts |
 | `puyrig.local.toml` | `[vars]`, `[secrets]` and `[hosts.NAME]` that only you have; add it to `.gitignore` |
-| `roles/NAME.toml` | `[vars]` and `[[step]]` of a role, for `apply --local NAME` |
+| `roles/NAME.toml` | `[vars]` and `[[step]]` of a role, for the hosts that name it, or `apply --local NAME` |
 
 Steps run in the order in which they are written, those of `puyrig.toml` first. puyrig stops at the first that fails; correct the cause
 and run it again. A step that you take out of the project leaves on the computer what it has made: use `state = "absent"` to remove it.
@@ -105,8 +149,8 @@ service restarts and an archive is unpacked once more. The output of the last `a
 ### Variables and conditions
 
 - `{{name}}` stands for a variable, in all texts and in files with `template = true`. `{{` with anything but a name stays as it is.
-- The target adds `os`, `family` (`debian`), `distro` (`ubuntu`), `version` (`24.04`), `codename` (`noble`) and `arch` (`amd64` or
-  `arm64`).
+- The target adds `os`, `family` (`debian`), `distro` (`ubuntu`), `version` (`24.04`), `codename` (`noble`), `arch` (`amd64` or
+  `arm64`) and `host`, the name in the project.
 - The strongest value counts: `--set NAME=VALUE`, then the host, `puyrig.local.toml`, `puyrig.toml`, and last the role. `vars` in a step
   are stronger than all of these.
 - `{ amd64 = "x86_64", arm64 = "aarch64" }` as a value takes the one for the target.
@@ -120,11 +164,12 @@ service restarts and an archive is unpacked once more. The output of the last `a
 db_password = { env = "DB_PASSWORD" }
 api_token = { command = ["pass", "api/token"] }
 tls_key = { file = "secrets/tls.key" }        # keep it out of the repository
+other = { prompt = "Password of the database" }  # asks for it
 ```
 
 `{ secret = "db_password" }` takes the place of a text in `env` and `stdin` of a command, and in `value` of `debconf`. puyrig shows
-`***` for it, also in the output of programs, unless they change it, as base64 does. With `sudo`, use
-`--preserve-env=DB_PASSWORD`.
+`***` for it, also in the output of programs, unless they change it, as base64 does. A server gets only those that its steps use, and
+does not keep them. With `sudo puyrig ... --local`, use `sudo --preserve-env=DB_PASSWORD`.
 
 ### Exit codes
 
@@ -133,6 +178,7 @@ tls_key = { file = "secrets/tls.key" }        # keep it out of the repository
 | 0 | success |
 | 1 | a step failed |
 | 2 | a mistake in the project or the arguments; nothing was changed |
+| 3 | a server could not be reached, and nothing else failed |
 | 4 | `plan --fail-on-change` has found something to change |
 
 ## Development
@@ -141,6 +187,7 @@ tls_key = { file = "secrets/tls.key" }        # keep it out of the repository
 puy fmt
 puy test
 tests/e2e.sh                # sets up containers; needs Docker
+tests/e2e-ssh.sh            # several containers through SSH
 tests/e2e-system.sh         # the same with systemd, packages and services
 tests/e2e-dev.sh            # examples/dev in a real virtual machine; needs KVM and puyvisor
 ```

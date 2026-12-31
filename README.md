@@ -36,6 +36,7 @@ irm https://raw.githubusercontent.com/tokibito/puyrig/main/install.ps1 | iex
   to add it.
 - `PUYRIG_VERSION` (such as `0.1.0`) and `PUYRIG_INSTALL_DIR` choose another version or folder, and `PUYRIG_SILENT=1` asks nothing. On Linux
   and macOS, set them for `sh`: `curl ... | PUYRIG_VERSION=0.1.0 sh`.
+- There are programs for x86_64 and arm64 on each system. That for Windows on arm64 is built, but nobody has tried it yet.
 
 You need nothing on the servers. Only for a computer that is to set up itself, without SSH, install puyrig there, with `| sudo sh`.
 

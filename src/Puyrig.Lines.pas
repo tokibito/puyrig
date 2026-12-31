@@ -27,10 +27,13 @@ type
     procedure Scan;
   public
     constructor Create(const Text: string);
+    constructor CreateFrom(const Positions: TArray<string>);
     destructor Destroy; override;
     // Of the names of tables and keys, and the numbers from 0 of the items of arrays, from the outside
     // to the inside. The line of what is around it if there is no such key
     function Find(const Path: TArray<string>): Integer;
+    // All that is below Name, to use without the text
+    function Export(const Name: string): TArray<string>;
   end;
 
 implementation
@@ -55,6 +58,25 @@ begin
   FLines := TDictionary<string, Integer>.Create;
   FCounts := TDictionary<string, Integer>.Create;
   Scan;
+end;
+
+constructor TTomlLines.CreateFrom(const Positions: TArray<string>);
+begin
+  FLines := TDictionary<string, Integer>.Create;
+  FCounts := TDictionary<string, Integer>.Create;
+  for var Position in Positions do
+  begin
+    var Split := Position.IndexOf(' ');
+    FLines.AddOrSetValue(Position.Substring(Split + 1), Position.Substring(0, Split).ToInteger);
+  end;
+end;
+
+function TTomlLines.Export(const Name: string): TArray<string>;
+begin
+  Result := nil;
+  for var Pair in FLines do
+    if (Pair.Key = Name) or Pair.Key.StartsWith(Name + Separator) then
+      Result := Result + [Pair.Value.ToString + ' ' + Pair.Key];
 end;
 
 destructor TTomlLines.Destroy;

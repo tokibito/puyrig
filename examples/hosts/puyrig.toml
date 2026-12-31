@@ -1,0 +1,28 @@
+# Several hosts through SSH. How to reach them is up to ~/.ssh/config
+parallel = 20
+
+[vars]
+greeting = "hello"
+
+[secrets]
+demo = { env = "DEMO_SECRET" }
+# In practice a password manager, such as ["pass", "servers/sudo"]
+sudo = { command = ["sh", "password.sh"] }
+
+[sudo]
+password = "sudo"
+
+[hosts.rootbox]
+roles = ["demo"]
+
+[hosts.freebox]
+roles = ["demo"]
+
+[hosts.lockbox]
+roles = ["demo"]
+tags = ["sudo"]
+vars = { greeting = "good evening" }
+
+[hosts.rustbox]
+roles = ["demo"]
+tags = ["sudo"]

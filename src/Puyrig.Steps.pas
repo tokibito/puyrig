@@ -25,9 +25,13 @@ type
     Platform: IPlatform;
     ProjectDirectory: string;
     Secrets: TSecrets;
+    // Collects what the steps use, or nil
+    Needs: TNeeds;
     State: TState;
     // The lists of packages are from this run
     ListsAreFresh: Boolean;
+    // Nobody listens any more: to stop after the present step
+    IsAlone: Boolean;
     // The full path of a file of the project
     function FileOf(const Name: string): string;
   end;
@@ -103,7 +107,10 @@ begin
   else if not TFile.Exists(Target.FileOf(Name)) and not TDirectory.Exists(Target.FileOf(Name)) then
     Fields.Wrong(Key, 'there is no `' + Name + '` in the directory of the project')
   else
+  begin
+    Fields.Scope.Needs.AddFile(Name);
     Result := Name;
+  end;
 end;
 
 function ExpandFile(const Fields: TFields; const Name: string; const Data: TBytes): TBytes;

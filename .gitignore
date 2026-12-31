@@ -1,2 +1,4 @@
 /dist/
 .puy/
+/agents/*.gz
+/agents/*.sha256

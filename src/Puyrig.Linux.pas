@@ -12,7 +12,8 @@ type
     FFacts: TFacts;
     function Lookup(const Database, Name: string; out Entry: TArray<string>): Boolean;
   public
-    constructor Create;
+    // Name is what the project calls this computer
+    constructor Create(const Name: string);
     function Facts: TFacts;
     function FindUser(const Name: string; out Id: Int64): Boolean;
     function FindGroup(const Name: string; out Id: Int64): Boolean;
@@ -61,7 +62,7 @@ begin
     end;
 end;
 
-constructor TLinux.Create;
+constructor TLinux.Create(const Name: string);
 begin
   var Arch := '';
   case TOSVersion.Architecture of
@@ -72,6 +73,7 @@ begin
   if TFile.Exists('/etc/os-release') then
     Release := TFile.ReadAllText('/etc/os-release');
   FFacts := ReadRelease(Release, Arch);
+  FFacts.Host := Name;
 end;
 
 function TLinux.Facts: TFacts;

@@ -10,9 +10,11 @@ Puy is fixed at 0.4.0 in `puy.toml` (see the README for installing it).
 ```
 puy fmt                             # format; CI runs `puy fmt --check`
 puy test                            # unit tests; those of steps change only a temporary directory
-puy build puyrig -o dist/puyrig     # also --target linux-arm64 and others
+puy build puyrig -o dist/puyrig     # quick, but only for --local
+./build.sh [TARGET] [FILE]          # with the programs for the targets in it, which SSH needs
 tests/e2e.sh [IMAGE...]             # sets up containers with examples/files, twice; needs Docker
 tests/e2e-system.sh [IMAGE...]      # with systemd and examples/app: packages, services, users
+tests/e2e-ssh.sh                    # containers of four systems through SSH
 tests/e2e-dev.sh                    # examples/dev in a virtual machine; needs KVM and puyvisor
 ```
 
@@ -25,6 +27,9 @@ tests/e2e-dev.sh                    # examples/dev in a virtual machine; needs K
 - `src/Puyrig.*.pas`: `Cli` (commands) → `Project` (reads and checks the files) → `Runner` (goes through the steps) → the steps,
   which descend from `TStep` in `Steps`: `Files`, `Download`, `Apt`, `Services`, `Accounts`, `Regional`, `Commands` → `IPlatform` in `Platform`, with `Linux` behind it. `Host` chooses it.
 - `Fields` reads the items of a step and collects what is wrong with them, `Lines` finds their lines.
+- Through SSH: `Cli` → `Fleet` (several hosts, and what to show) → `Remote` (one host: the script that starts puyrig there, passwords,
+  files) → `Transport` (`ssh`). `Agent` is the other end, which does the same as `--local`. They talk by `Wire`. `Project.Pack` sends only
+  what one host needs, never the names of others.
 - `State` is what puyrig keeps on the target, only for what cannot be seen there. `Secrets` fetches and hides passwords.
 - `examples/`: projects that work as they are. The e2e tests use them.
 - `docs/design.md`: the design, also of what is not built yet. `docs/todo/`: open tasks, one file each.

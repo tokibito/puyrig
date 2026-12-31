@@ -3,7 +3,7 @@
 # whether nothing changes the second time and after a restart. Needs KVM and the internet, and takes a few
 # minutes.
 # $PUYVISOR is the program of https://github.com/tokibito/puyvisor, from PATH by default.
-# $PUYRIG_E2E_PROGRAM is a program to test instead of a new build.
+# $PUYRIG_E2E_PROGRAM is a program to test, made by build.sh, instead of a new build.
 # The variables are for the shell of the guest
 # shellcheck disable=SC2016
 set -euo pipefail
@@ -12,7 +12,7 @@ puyvisor=${PUYVISOR:-puyvisor}
 program=${PUYRIG_E2E_PROGRAM:-}
 if [ -z "$program" ]; then
   program=dist/puyrig-e2e
-  puy build puyrig -o "$program"
+  ./build.sh "" "$program"
 fi
 work=$(mktemp -d)
 export PUYVISOR_HOME=$work/home
@@ -56,4 +56,17 @@ echo '--- after a restart'
 "$puyvisor" stop puyrig-dev
 "$puyvisor" start puyrig-dev
 guest 'sudo puyrig plan --local dev --project dev --set login=puyvisor --fail-on-change' | tail -3
+echo '--- the same through SSH, as for any other server'
+mkdir bin
+printf '#!/bin/sh\nexec %s -F "%s/ssh_config" "$@"\n' "$(command -v ssh)" "$PUYVISOR_HOME" > bin/ssh
+chmod +x bin/ssh
+cat > dev/puyrig.local.toml <<'EOF'
+[hosts.dev]
+ssh = "puyvisor-puyrig-dev"
+roles = ["dev"]
+vars = { login = "puyvisor" }
+EOF
+export MYSQL_ROOT_PASSWORD=only-for-this-test
+PATH=$work/bin:$PATH ./puyrig apply --project dev | tee ssh.log | tail -3
+grep -q '26 steps: 26 unchanged, 0 changed' ssh.log
 echo 'ok'

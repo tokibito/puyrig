@@ -128,6 +128,7 @@ begin
         );
         Continue;
       end;
+      Fields.Scope.Needs.AddFile(Text);
       Lines := TFile.ReadAllLines(Target.FileOf(Text));
     end;
     for var Line in Lines do

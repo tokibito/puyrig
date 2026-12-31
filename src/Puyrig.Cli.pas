@@ -6,6 +6,7 @@ interface
 const
   ExitFailed = 1;
   ExitUsage = 2;
+  ExitUnreachable = 3;
   ExitWouldChange = 4;
 
 function RunCommandLine(const Args: TArray<string>): Integer;
@@ -14,14 +15,18 @@ implementation
 
 uses
   Puy.CommandLine,
+  Puy.OS,
   Puy.Paths,
+  Puyrig.Agent,
   Puyrig.Common,
   Puyrig.Fields,
+  Puyrig.Fleet,
   Puyrig.Host,
   Puyrig.Project,
   Puyrig.Runner,
   Puyrig.State,
   Puyrig.Steps,
+  Puyrig.Transport,
   System.IOUtils,
   System.SysUtils;
 
@@ -41,15 +46,27 @@ type
 
   TPlanOptions = record
     [Positional]
-    [ValueName('ROLE')]
-    [Help('the roles to use, besides the steps in puyrig.toml')]
-    Role: TArray<string>;
-    [Help('set up this computer')]
+    [ValueName('HOST')]
+    [Help('names of hosts or tag:NAME; with --local the roles to use')]
+    Name: TArray<string>;
+    [Help('set up this computer, without SSH')]
     Local: Boolean;
     [ArgName('set')]
     [ValueName('NAME=VALUE')]
     [Help('another value for a variable (repeatable)')]
     Values: TArray<string>;
+    [Range(1, 1000)]
+    [ValueName('NUMBER')]
+    [Help('how many hosts at the same time (default: 20)')]
+    Parallel: Integer;
+    [Range(1, 1000)]
+    [ValueName('NUMBER')]
+    [Help('so many hosts first, and the others only if these are all right')]
+    First: Integer;
+    [Range(1, 1000)]
+    [ValueName('NUMBER')]
+    [Help('begin with no other host after so many failures')]
+    MaxFailures: Integer;
     [Help('end with exit code 4 if there is something to change')]
     FailOnChange: Boolean;
     [ValueName('DIRECTORY')]
@@ -58,22 +75,37 @@ type
   end;
 
   TApplyOptions = record
+    [Help('all hosts of the project')]
+    All: Boolean;
     [Positional]
-    [ValueName('ROLE')]
-    [Help('the roles to use, besides the steps in puyrig.toml')]
-    Role: TArray<string>;
-    [Help('set up this computer')]
+    [ValueName('HOST')]
+    [Help('names of hosts or tag:NAME; with --local the roles to use')]
+    Name: TArray<string>;
+    [Help('set up this computer, without SSH')]
     Local: Boolean;
     [ArgName('set')]
     [ValueName('NAME=VALUE')]
     [Help('another value for a variable (repeatable)')]
     Values: TArray<string>;
+    [Range(1, 1000)]
+    [ValueName('NUMBER')]
+    [Help('how many hosts at the same time (default: 20)')]
+    Parallel: Integer;
+    [Range(1, 1000)]
+    [ValueName('NUMBER')]
+    [Help('so many hosts first, and the others only if these are all right')]
+    First: Integer;
+    [Range(1, 1000)]
+    [ValueName('NUMBER')]
+    [Help('begin with no other host after so many failures')]
+    MaxFailures: Integer;
     [ValueName('DIRECTORY')]
     [Help('the project, instead of the present directory')]
     Project: string;
   end;
 
 const
+  DefaultParallel = 20;
   GeneralHelp = '''
     puyrig brings a computer into the state that a project describes.
 
@@ -81,14 +113,19 @@ const
 
     Commands:
       check                    look for mistakes in the project, without a target
-      plan --local [ROLE...]   show what `apply` would change
-      apply --local [ROLE...]  change what is not as described
+      hosts                    list the hosts of the project
+      plan [HOST...]           show what `apply` would change; all hosts by default
+      apply [HOST...]          change what is not as described; --all for all hosts
+      plan --local [ROLE...]   the same for this computer, without SSH
+      apply --local [ROLE...]
       version                  show the version
+
+    A HOST is the name of one in puyrig.toml, or tag:NAME for all with this tag.
 
     `puyrig COMMAND --help` shows the options. The project is the directory with puyrig.toml.
 
     Exit codes: 0 success, 1 a step failed, 2 a mistake in the project or the arguments,
-    4 `plan --fail-on-change` has found something to change.
+    3 a host could not be reached, 4 `plan --fail-on-change` has found something to change.
     ''';
 
 constructor EUsage.Create(const Text: string; AExitCode: Integer);
@@ -162,38 +199,31 @@ begin
     Result := ' none';
 end;
 
-function SetUp(
+function SetUpLocal(
+  const Project: TProject;
   const Options: TPlanOptions;
   Mode: TMode
 ): Integer;
 begin
-  if not Options.Local then
-    raise EUsage.Create(
-      'error: puyrig cannot use SSH yet; use --local to set up this computer',
-      ExitUsage
-    );
-  var Project := Load(Options.Project);
-  RefuseProblems(Project.Problems);
-  SetVariables(Project, Options.Values);
-  for var Name in Options.Role do
+  for var Name in Options.Name do
     if Project.FindRole(Name) = nil then
       raise EUsage.Create(
         'error: there is no role `' + Name + '`; there are:' + Names(Project.Roles),
         ExitUsage
       );
-  if (Length(Options.Role) = 0) and (Length(Project.Steps) = 0) then
+  if (Length(Options.Name) = 0) and (Length(Project.Steps) = 0) then
     raise EUsage.Create(
       'error: puyrig.toml has no steps; name the roles to use. There are:' + Names(Project.Roles),
       ExitUsage
     );
 
   var Target := TTarget.Create;
-  Target.Platform := LocalPlatform;
+  Target.Platform := LocalPlatform(GetHostName);
   Target.ProjectDirectory := Project.Directory;
   Target.Secrets := Project.Secrets;
   Target.State := TState.Create(TPath.Combine(Target.Platform.StateDirectory, 'state.json'));
   var Problems := TProblems.Create;
-  var Steps := Project.StepsFor(Options.Role, nil, Target, Problems);
+  var Steps := Project.StepsFor(Options.Name, nil, Target, Problems);
   RefuseProblems(Problems);
 
   var Lock: TFileLock := nil;
@@ -203,15 +233,15 @@ begin
     Steps,
     Target,
     Mode,
-    procedure(Line: string)
+    procedure(Report: TReport)
     begin
-      WriteLn(Line);
+      WriteLn(Report.Text);
     end
   );
   if Lock <> nil then
     Lock.Release;
   WriteLn;
-  WriteLn(Summary.Text(Mode, Length(Steps)));
+  WriteLn(Summary.Text(Mode));
   if Summary.Failed then
   begin
     WriteLn(
@@ -229,20 +259,130 @@ begin
     Result := ExitWouldChange;
 end;
 
+// In the order of the project, each once
+function ChooseHosts(const Project: TProject; const Names: TArray<string>): TArray<THost>;
+begin
+  Result := nil;
+  for var Name in Names do
+  begin
+    var IsKnown := Project.FindHost(Name) <> nil;
+    if Name.StartsWith('tag:') then
+      for var Host in Project.Hosts do
+        IsKnown := IsKnown or Contains(Host.Tags, Name.Substring(4));
+    if not IsKnown then
+      raise EUsage.Create(
+        'error: there is no host `' + Name + '` in the project; `puyrig hosts` lists them',
+        ExitUsage
+      );
+  end;
+  for var Host in Project.Hosts do
+  begin
+    var IsChosen := Contains(Names, Host.Name) or (Length(Names) = 0);
+    for var Tag in Host.Tags do
+      IsChosen := IsChosen or Contains(Names, 'tag:' + Tag);
+    if IsChosen then
+      Result := Result + [Host];
+  end;
+end;
+
+function SetUpRemote(
+  const Project: TProject;
+  const Options: TPlanOptions;
+  Mode: TMode;
+  MayTakeAll: Boolean
+): Integer;
+begin
+  if Length(Project.Hosts) = 0 then
+    raise EUsage.Create(
+      'error: the project has no hosts; add one as [hosts.NAME], or use --local to set up this computer',
+      ExitUsage
+    );
+  var Hosts := ChooseHosts(Project, Options.Name);
+  if (Length(Options.Name) = 0) and (Length(Hosts) > 1) and not MayTakeAll then
+    raise EUsage.Create(
+      Format(
+        'error: the project has %d hosts; name those to set up, or use --all',
+        [Length(Hosts)]
+      ),
+      ExitUsage
+    );
+  var Fleet := Default(TFleetOptions);
+  Fleet.Mode := Mode;
+  Fleet.First := Options.First;
+  Fleet.MaxFailures := Options.MaxFailures;
+  Fleet.Parallel := Options.Parallel;
+  if Fleet.Parallel = 0 then
+    Fleet.Parallel := Project.Parallel;
+  if Fleet.Parallel = 0 then
+    Fleet.Parallel := DefaultParallel;
+  var Outcome := SetUpHosts(Project, Hosts, TSshTransport.Create, Fleet);
+  if Outcome.Failed > 0 then
+    Exit(ExitFailed);
+  if Outcome.Unreachable > 0 then
+    Exit(ExitUnreachable);
+  Result := 0;
+  if Options.FailOnChange and (Outcome.Changed > 0) then
+    Result := ExitWouldChange;
+end;
+
+function SetUp(const Options: TPlanOptions; Mode: TMode; MayTakeAll: Boolean): Integer;
+begin
+  if Options.Local and (Options.Parallel + Options.First + Options.MaxFailures > 0) then
+    raise EUsage.Create(
+      'error: --parallel, --first and --max-failures are for hosts, not for --local',
+      ExitUsage
+    );
+  var Project := Load(Options.Project);
+  RefuseProblems(Project.Problems);
+  SetVariables(Project, Options.Values);
+  if Options.Local then
+    Result := SetUpLocal(Project, Options, Mode)
+  else
+    Result := SetUpRemote(Project, Options, Mode, MayTakeAll);
+end;
+
+function ListHosts(const Args: TArray<string>): Integer;
+begin
+  var Project := Load(Parse<TCheckOptions>('hosts', Args).Project);
+  RefuseProblems(Project.Problems);
+  for var Host in Project.Hosts do
+    WriteLn(
+      Format(
+        '%-20s %-30s %s%s',
+        [
+          Host.Name,
+          Host.Address,
+          string.Join(', ', Host.Roles),
+          IfThen(Length(Host.Tags) > 0, '  (' + string.Join(', ', Host.Tags) + ')')
+        ]
+      )
+          .TrimRight
+    );
+  Result := 0;
+end;
+
 function Plan(const Args: TArray<string>): Integer;
 begin
-  Result := SetUp(Parse<TPlanOptions>('plan', Args), TMode.Plan);
+  Result := SetUp(Parse<TPlanOptions>('plan', Args), TMode.Plan, True);
 end;
 
 function Apply(const Args: TArray<string>): Integer;
 begin
   var Given := Parse<TApplyOptions>('apply', Args);
+  if Given.All and (Given.Local or (Length(Given.Name) > 0)) then
+    raise EUsage.Create(
+      'error: --all is all there is to say; leave out the names and --local',
+      ExitUsage
+    );
   var Options := Default(TPlanOptions);
-  Options.Role := Given.Role;
+  Options.Name := Given.Name;
+  Options.Parallel := Given.Parallel;
+  Options.First := Given.First;
+  Options.MaxFailures := Given.MaxFailures;
   Options.Local := Given.Local;
   Options.Values := Given.Values;
   Options.Project := Given.Project;
-  Result := SetUp(Options, TMode.Apply);
+  Result := SetUp(Options, TMode.Apply, Given.All);
 end;
 
 function Dispatch(const Args: TArray<string>): Integer;
@@ -258,6 +398,9 @@ begin
       Result := 0;
     end;
     'check': Result := CheckProject(Rest);
+    'hosts': Result := ListHosts(Rest);
+    // Started by the bootstrap script on a target
+    'agent': Result := RunAgent;
     'plan': Result := Plan(Rest);
     'apply': Result := Apply(Rest);
   else

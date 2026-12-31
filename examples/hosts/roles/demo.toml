@@ -1,0 +1,21 @@
+[[step]]
+file = "/etc/demo.conf"
+source = "files/{{family}}.conf"
+template = true
+
+[[step]]
+directory = "/opt/demo"
+source = "files/demo"
+
+[[step]]
+shell = '''
+printf %s "$SECRET" | sha256sum > /tmp/made
+echo "the secret is $SECRET"
+'''
+env = { SECRET = { secret = "demo" } }
+creates = "/tmp/made"
+
+[[step]]
+file = "/etc/only-on-lockbox"
+content = "yes\n"
+when = { host = "lockbox" }

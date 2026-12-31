@@ -14,7 +14,7 @@ Brings servers into the state that you describe, as a single program without any
 
 ## Trying it
 
-puyrig sets up Debian and Ubuntu, on x86_64 and arm64. Tried in containers of Debian 12, Debian 13 and Ubuntu 24.04 on x86_64.
+puyrig sets up Debian and Ubuntu, on x86_64 and arm64. Tried in containers of Debian 12, Debian 13 and Ubuntu 24.04 on both.
 
 Install Puy 0.4.0 and build the program:
 

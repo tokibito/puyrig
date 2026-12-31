@@ -647,18 +647,18 @@ install.sh, install.ps1        tests/e2e.sh                CLAUDE.md, README.md�
 - 単体テスト（Linux、macOS、Windows で動かす）: 設定の検査、差分、秘密の伏せ字、`dpkg` の出力の読み取り
 - e2e: GitHub の runner（KVM）で puyvisor の VM を作り、Ubuntu 24.04、Debian 12、13 に 2 回実行し、2 回目を
   `plan --fail-on-change` で確かめる。再起動の直前に殺すなど、途中の失敗も試す
-- arm64: GitHub の arm64 の runner（使い捨ての VM）で `--local` を実行する［推測］
+- arm64: GitHub の arm64 の runner で、同じ e2e を動かす［確認］
 - 例の設定に、実在のホスト名、鍵、パスワードは入れない
 
 ## 確かめた方法と、まだ確かめていないこと
 
 使い捨てのコンテナ（Ubuntu 24.04、26.04、Debian 13）と Puy 0.4.0 の試作で確かめた。**実際の VM やサーバーではまだ試していない。**
 linux-arm64 の実行ファイルは、QEMU の
-ユーザーモードで最小のものが動いた。
+ユーザーモードで最小のものが動いた。その後、GitHub の arm64 の runner で `--local` の e2e が通った。
 
 まだ確かめていないこと:
 
-- 本物の arm64 での実行。Windows の `ssh`（Microsoft 版と Git 版）で、標準入力から約 5 MB を送れるか
+- Windows の `ssh`（Microsoft 版と Git 版）で、標準入力から約 5 MB を送れるか
 - 実際のマシンでの systemd の扱い。コンテナの中の systemd 255 では、5 章の［確認］を試した
 - 社内の証明書やプロキシのある環境での、対象からのダウンロード
 - パスワードを画面に出さずに読むこと。Puy に専用の API は見つからず、`TConsole.WithRawMode` で作る見込み

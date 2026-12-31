@@ -10,7 +10,8 @@
 
 ## 確かめたこと
 
-2026-12-31 に、Docker のコンテナ（Debian 12、Debian 13、Ubuntu 24.04。x86_64）で行った。
+2026-12-31 に、Docker のコンテナ（Debian 12、Debian 13、Ubuntu 24.04）で行った。x86_64 は手元と CI、arm64 は GitHub の
+arm64 の runner で動かした。
 
 | 項目 | 結果 | 確かめ方 |
 | --- | --- | --- |
@@ -29,7 +30,7 @@
 確かめていないこと:
 
 - 実際の VM やサーバー
-- Windows と macOS での `check`、本物の arm64
+- Windows と macOS での `check` の実行。CI では、設定の検査の単体テストとビルドが通っている
 - SELinux や ACL の付いたファイルの置き換え（新しいファイルに引き継がない）
 - 数百 MB のファイルを `directory` で送ること（1 つずつメモリに読んでいる）
 

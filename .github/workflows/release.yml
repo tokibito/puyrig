@@ -39,19 +39,18 @@ jobs:
           echo "$HOME/.puy/bin" >> "$GITHUB_PATH"
       - name: Build and pack
         run: |
-          for target in linux-x64 linux-arm64 macos-arm64 macos-x64 windows-x64; do
+          for target in linux-x64 linux-arm64 macos-arm64 macos-x64 windows-x64 windows-arm64; do
             name=puyrig-$target
             mkdir -p "dist/$name"
             program=puyrig
-            [ $target != windows-x64 ] || program=puyrig.exe
+            case $target in windows-*) program=puyrig.exe ;; esac
             ./build.sh $target "dist/$name/$program"
             puy licenses --with-text --include-toolchain --target $target > "dist/$name/LICENSES.txt"
             cp README.md LICENSE "dist/$name/"
-            if [ $target = windows-x64 ]; then
-              (cd dist && zip -qr "$name.zip" "$name")
-            else
-              tar czf "dist/$name.tar.gz" -C dist "$name"
-            fi
+            case $target in
+              windows-*) (cd dist && zip -qr "$name.zip" "$name") ;;
+              *) tar czf "dist/$name.tar.gz" -C dist "$name" ;;
+            esac
           done
           # What is tried below is what gets published, with these
           cd dist
@@ -66,7 +65,7 @@ jobs:
           if-no-files-found: error
 
   try:
-    # The archives as users get them, through the installers
+    # The archives as users get them, through the installers. All but windows-arm64, which is only built
     needs: build
     strategy:
       fail-fast: false

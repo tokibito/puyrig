@@ -1,4 +1,4 @@
-# Installs puyrig from the releases on GitHub, on Windows (x64):
+# Installs puyrig from the releases on GitHub, on Windows (x64 and arm64):
 #
 #     irm https://raw.githubusercontent.com/tokibito/puyrig/main/install.ps1 | iex
 #
@@ -93,7 +93,11 @@
         $arch = (Get-ItemProperty -LiteralPath $key -Name PROCESSOR_ARCHITECTURE).PROCESSOR_ARCHITECTURE
     } catch {
     }
-    if ($arch -ne 'AMD64') { Fail "there is no release for Windows on '$arch'" }
+    $target = switch ($arch) {
+        'AMD64' { 'windows-x64' }
+        'ARM64' { 'windows-arm64' }
+        default { Fail "there is no release for Windows on '$arch'" }
+    }
 
     # GitHub needs TLS 1.2, which Windows PowerShell 5.1 may not offer by default
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -101,7 +105,7 @@
     $url = if ($env:PUYRIG_RELEASES_URL) { $env:PUYRIG_RELEASES_URL } else { 'https://github.com/tokibito/puyrig/releases' }
     $url += if ($env:PUYRIG_VERSION) { '/download/v' + ($env:PUYRIG_VERSION -replace '^v', '') } else { '/latest/download' }
     $bin = if ($env:PUYRIG_INSTALL_DIR) { $env:PUYRIG_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\puyrig' }
-    $name = 'puyrig-windows-x64'
+    $name = "puyrig-$target"
     $archive = "$name.zip"
 
     $tmp = Join-Path ([System.IO.Path]::GetTempPath()) "puyrig-install-$([Guid]::NewGuid())"

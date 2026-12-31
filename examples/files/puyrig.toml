@@ -1,0 +1,15 @@
+# Files, a few lines in a file of the system, and commands. To try it in a virtual machine:
+#   sudo puyrig plan --local app
+#   sudo puyrig apply --local app
+[vars]
+greeting = "This computer is set up with puyrig."
+
+[hosts.example]
+ssh = "root@192.0.2.10"
+roles = ["app"]
+tags = ["app"]
+
+[[step]]
+file = "/etc/motd"
+content = "{{greeting}}\n"
+mode = "0644"

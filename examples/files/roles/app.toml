@@ -1,0 +1,49 @@
+[vars]
+port = 8080
+cpu = { amd64 = "x86_64", arm64 = "aarch64" }
+
+[[step]]
+directory = "/etc/app/conf.d"
+mode = "0755"
+
+[[step]]
+file = "/etc/app/app.conf"
+source = "files/app.conf"
+template = true
+owner = "root"
+group = "root"
+mode = "0640"
+
+[[step]]
+directory = "/opt/app"
+source = "files/app"
+
+[[step]]
+link = "/usr/local/bin/hello-{{item}}"
+target = "/opt/app/hello"
+each = ["world", "puyrig"]
+
+[[step]]
+block = "/etc/services"
+name = "app"
+content = "app {{port}}/tcp"
+
+[[step]]
+shell = "sha256sum app.conf > app.conf.sha256"
+dir = "/etc/app"
+unless = "sha256sum --check --status app.conf.sha256"
+
+[[step]]
+command = ["touch", "/tmp/app-{{item.user}}"]
+creates = "/tmp/app-{{item.user}}"
+run_as = "{{item.user}}"
+each = [{ user = "nobody" }, { user = "daemon" }]
+
+[[step]]
+file = "/etc/app/old.conf"
+state = "absent"
+
+[[step]]
+file = "/etc/app/never"
+content = "not on Debian and Ubuntu"
+when = { family = "redhat" }

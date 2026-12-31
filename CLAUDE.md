@@ -1,0 +1,61 @@
+# CLAUDE.md
+
+puyrig brings servers into the state that a project describes, written in Object Pascal (Puy). It is a general tool: what gets
+installed is up to the project, and names of products such as Docker or MySQL have no place in the code.
+
+## Commands
+
+Puy is fixed at 0.4.0 in `puy.toml` (see the README for installing it).
+
+```
+puy fmt                             # format; CI runs `puy fmt --check`
+puy test                            # unit tests; those of steps change only a temporary directory
+puy build puyrig -o dist/puyrig     # also --target linux-arm64 and others
+tests/e2e.sh [IMAGE...]             # sets up containers with examples/files, twice; needs Docker
+```
+
+- **Run `puy build` as well before a push.** `puy test` does not compile units that no test uses.
+- Do not say that a step "works" before it has run twice on a real Debian or Ubuntu, with no change the second time.
+- Do not run `apply` on a computer that is in use.
+
+## Layout
+
+- `src/Puyrig.*.pas`: `Cli` (commands) → `Project` (reads and checks the files) → `Runner` (goes through the steps) → `Files`,
+  `Commands` (the steps, which descend from `TStep` in `Steps`) → `IPlatform` in `Platform`, with `Linux` behind it. `Host` chooses it.
+- `Fields` reads the items of a step and collects what is wrong with them, `Lines` finds their lines.
+- `examples/`: projects that work as they are. The e2e tests use them.
+- `docs/design.md`: the design, also of what is not built yet. `docs/todo/`: open tasks, one file each.
+- `docs/reports/`: decisions, problems of Puy, and the assessment of Puy.
+
+## Adding a kind of step
+
+1. A descendant of `TStep`: `Read` takes the items and says what is wrong, `Check` finds the differences and changes nothing, `Apply`
+   changes. `Runner` calls `Check` again after `Apply`, and once more at the end.
+2. Its name in `Kinds` and `NewStep` of `Project`.
+3. A test that runs it twice (`Settles` in `tests/Puyrig.Runner_test.pas`), and a step in an example.
+
+## Notes on Puy
+
+- Puy is not the same as Delphi or Free Pascal. Do not write APIs from memory; check with `puy doc <unit or name>`,
+  `puy help diff <word>` and `puy explain <error code>`.
+- `TCommand.Input` is only for `Output` and `Status`, not for `Spawn`.
+- There is no conditional compilation by system. Check `TOSVersion` at run time.
+
+## Rules
+
+- A mistake in a project has to be found before the first change, and is named with its file and line (`TFields.Wrong`).
+- Never print a secret, or the contents of a file that others may not read. Never put one into the arguments of a program.
+- Write files with `ReplaceFile`, so that nobody sees half of one.
+- Raise `EPuyrig` for failures that the user sees, and say what to do next.
+- Pass text from files and other programs through `PlainText` before showing it.
+- No names of real hosts, keys or passwords in the repository.
+- Comments give only reasons that the code does not show.
+
+## Documents
+
+- The README, this file, code comments, messages of the program and commit messages are in English. The documents in `docs/` and the
+  descriptions of pull requests are in Japanese.
+- Update the README when behavior changes. Write only what has been confirmed there.
+- Read `docs/reports/DECISIONS.md` before changing how something works. Add new decisions at the end with the next number (`D-nn`).
+- Record problems of Puy in `docs/reports/FRICTION.md` (`F-nn`) with code to reproduce them.
+- When a task in `docs/todo/` is done, delete its file, and its line in `docs/todo/README.md`, in the same pull request.

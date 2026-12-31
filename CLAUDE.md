@@ -54,6 +54,23 @@ tests/e2e-dev.sh                    # examples/dev in a virtual machine; needs K
 - `TCommand.Input` is only for `Output` and `Status`, not for `Spawn`.
 - There is no conditional compilation by system. Check `TOSVersion` at run time.
 
+## CI
+
+- Pull requests run only on Linux: the unit tests, and the e2e tests on x86_64 and arm64, with a virtual machine for `examples/dev`. A pull
+  request that changes only `*.md` runs nothing.
+- Windows and macOS are only started by hand, as their computers at GitHub are often short. After changing one of these, start the
+  workflow on the branch, and wait for it before the merge:
+
+  | Changed | Workflow |
+  | --- | --- |
+  | `Transport`, `Remote`, `Fleet`, `Terminal`, paths or files on the side of the user | `E2E with Windows`, and `E2E with macOS` |
+  | `install.ps1`, `tests/install.ps1` | `E2E with Windows` |
+  | `install.sh`, `build.sh` | both |
+  | `release.yml` | `Release`, which publishes nothing when it is started by hand |
+
+- There is only one Mac at a time for us. Do not run `E2E with macOS` and `Release` together; a job that gets no Mac is cancelled after
+  15 minutes, without a notice.
+
 ## Releases
 
 A tag `v*` starts `Release`, which publishes the archives at once. Push one only when the owner has asked for that release. Before that,

@@ -1,0 +1,33 @@
+# puyrig on Windows, up to an Ubuntu in WSL that it sets up through SSH. By hand: Actions > E2E with Windows >
+# Run workflow
+name: E2E with Windows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      # Keep in step with `toolchain` in puy.toml
+      PUY_VERSION: 0.4.0
+      # Without it the installer asks
+      PUY_ADD_TO_PATH: 0
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Puy
+        run: |
+          Invoke-RestMethod "https://github.com/puy-lang/puy/releases/download/v$env:PUY_VERSION/install.ps1" | Invoke-Expression
+          "$env:USERPROFILE\.puy\bin" >> $env:GITHUB_PATH
+      - name: Test the installer
+        # Windows PowerShell 5.1, which comes with Windows
+        shell: powershell
+        run: tests/install.ps1
+      - run: puy test
+      - name: Use SSH to an Ubuntu in WSL
+        shell: bash
+        run: tests/e2e-windows.sh

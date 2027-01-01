@@ -32,10 +32,13 @@ irm https://raw.githubusercontent.com/tokibito/puyrig/main/install.ps1 | iex
 
 - The scripts ([install.sh](install.sh), [install.ps1](install.ps1)) check the hash of the download, and need neither root nor an
   administrator.
-- The program goes to `~/.local/bin`, and on Windows to `%LOCALAPPDATA%\Programs\puyrig`. If that is not in `PATH`, the script asks whether
+- The program goes to `~/.local/bin`, and on Windows to `%USERPROFILE%\.local\bin`. If that is not in `PATH`, the script asks whether
   to add it.
-- `PUYRIG_VERSION` (such as `0.1.0`) and `PUYRIG_INSTALL_DIR` choose another version or folder, and `PUYRIG_SILENT=1` asks nothing. On Linux
-  and macOS, set them for `sh`: `curl ... | PUYRIG_VERSION=0.1.0 sh`.
+- `PUYRIG_VERSION` (such as `0.1.0`) and `PUYRIG_INSTALL_DIR` choose another version or folder, and `PUYRIG_SILENT=1` asks nothing, shows
+  only errors and adds the folder to `PATH`, unless `PUYRIG_ADD_TO_PATH=0`. On Linux and macOS, set them for `sh`:
+  `curl ... | PUYRIG_VERSION=0.1.0 sh`.
+- Earlier versions of the script for Windows used `%LOCALAPPDATA%\Programs\puyrig`. If you have that folder, delete it after the update, as
+  the old program in it may run instead of the new one.
 - There are programs for x86_64 and arm64 on each system. That for Windows on arm64 is built, but nobody has tried it yet.
 
 You need nothing on the servers. Only for a computer that is to set up itself, without SSH, install puyrig there, with `| sudo sh`.

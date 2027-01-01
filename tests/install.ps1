@@ -108,6 +108,24 @@ try {
     Check (-not (Install)) 'refuse a version that does not exist'
     Check ((& $exe version) -eq 'puyrig 2.0.0') 'keep the old version after a failure'
 
+    # The folder without any setting, and the one of earlier versions of the script
+    $folder = $env:PUYRIG_INSTALL_DIR
+    $env:PUYRIG_INSTALL_DIR = ''
+    $env:PUYRIG_VERSION = '1.0.0'
+    $real = $env:USERPROFILE, $env:LOCALAPPDATA
+    $env:USERPROFILE = Join-Path $work 'home'
+    $env:LOCALAPPDATA = Join-Path $work 'local'
+    Check (Install) 'install without any setting'
+    Check (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.local/bin/puyrig.exe')) 'it is in .local\bin'
+    Check (-not $log.Contains('older')) 'say nothing of an older program when there is none'
+    $before = Join-Path $env:LOCALAPPDATA 'Programs\puyrig'
+    New-Item -ItemType Directory -Path $before | Out-Null
+    [System.IO.File]::WriteAllText((Join-Path $before 'puyrig.exe'), 'old')
+    Check (Install) 'install beside an older one'
+    Check ($log.Contains($before)) 'say where the older one is'
+    $env:USERPROFILE, $env:LOCALAPPDATA = $real
+    $env:PUYRIG_INSTALL_DIR = $folder
+
     # These change the PATH of the user for a moment, so only where nobody works
     if ($windows -and $env:CI) {
         $env:PUYRIG_VERSION = '1.0.0'

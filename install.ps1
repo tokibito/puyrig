@@ -4,7 +4,7 @@
 #
 # Environment variables:
 #   PUYRIG_VERSION       the version to install, such as `0.1.0`; the latest by default
-#   PUYRIG_INSTALL_DIR   where to put the program; `%LOCALAPPDATA%\Programs\puyrig` by default
+#   PUYRIG_INSTALL_DIR   where to put the program; `%USERPROFILE%\.local\bin` by default
 #   PUYRIG_ADD_TO_PATH   `1` adds that folder to the PATH of the user, `0` does not; asks by default
 #   PUYRIG_SILENT        `1` asks nothing, shows only errors, and adds the folder to PATH unless
 #                          PUYRIG_ADD_TO_PATH is `0`
@@ -104,7 +104,7 @@
 
     $url = if ($env:PUYRIG_RELEASES_URL) { $env:PUYRIG_RELEASES_URL } else { 'https://github.com/tokibito/puyrig/releases' }
     $url += if ($env:PUYRIG_VERSION) { '/download/v' + ($env:PUYRIG_VERSION -replace '^v', '') } else { '/latest/download' }
-    $bin = if ($env:PUYRIG_INSTALL_DIR) { $env:PUYRIG_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\puyrig' }
+    $bin = if ($env:PUYRIG_INSTALL_DIR) { $env:PUYRIG_INSTALL_DIR } else { Join-Path $env:USERPROFILE '.local\bin' }
     $name = "puyrig-$target"
     $archive = "$name.zip"
 
@@ -163,6 +163,11 @@
         } else {
             Say "$bin is not in PATH; to add it, run this script again with `$env:PUYRIG_ADD_TO_PATH = '1'"
         }
+    }
+    # Where this script put it before, and where nothing updates it any more
+    $before = if (-not $env:PUYRIG_INSTALL_DIR -and $env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Programs\puyrig' }
+    if ($before -and (Test-Path -LiteralPath (Join-Path $before 'puyrig.exe'))) {
+        Say "an older puyrig is still in $before, and may run instead of this one; delete that folder"
     }
     Say 'next, see what to write: https://github.com/tokibito/puyrig#getting-started'
 }

@@ -179,3 +179,11 @@ Windows のインストール用スクリプトは、main に入れた時点で�
 
 試さずに配る唯一の配布物。所有者の判断で、動作の確認は省く。Puy が対応していて、手元の側の処理は x64 と同じため。README に、まだ
 誰も試していないと書く。
+
+## D-32 Windows でも `%USERPROFILE%\.local\bin` に入れる
+
+Linux と macOS の `~/.local/bin` にそろえる。puyvisor、puybox、puyvim も同じ仕組みにする。1 回 `PATH` に足せば、ほかの道具にも効く。
+root のときの `/usr/local/bin`（D-27）は変えない。
+
+前の置き場所（`%LOCALAPPDATA%\Programs\puyrig`）に残った `puyrig.exe` は消さず、知らせるだけにする。`PATH` で先にあると、消すまで古い版が
+動く。`PUYRIG_SILENT=1` では知らせも出ない。
